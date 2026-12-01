@@ -132,3 +132,19 @@ test("real: pechuga de pollo 600 g", () => {
 test("real: atún en aceite marca Dia", () => {
   assert.ok(pick("Atún en aceite", "").product.dia_brand);
 });
+
+import { alternatives, fallbackQueries } from "../js/dia.js";
+
+test("alternativas: comparten palabra principal, en stock, sin basura", () => {
+  const alts = alternatives({ name: "Tomates cherry ramo" }, items("Tomates"), 3);
+  assert.equal(alts.length, 3);
+  for (const a of alts) assert.match(a.display_name, /^Tomate/);
+  assert.ok(!alts.some((a) => a.sku_id === "45500")); // sin stock
+  assert.equal(alternatives({ name: "Tofu" }, items("Tomates")).length, 0);
+});
+
+test("búsquedas de respaldo", () => {
+  assert.deepEqual(fallbackQueries("Queso manchego curado"), ["Queso manchego", "Queso"]);
+  assert.deepEqual(fallbackQueries("Tofu"), []);
+  assert.deepEqual(fallbackQueries("Pan de molde"), ["Pan de", "Pan"]);
+});

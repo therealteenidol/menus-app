@@ -1,7 +1,7 @@
 // Yes Chef: app (sin compilación, JavaScript moderno del navegador)
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm";
 import { aggregateIngredients } from "./shopping.js";
-import { isAndroidApp, shopInDia, APK_URL } from "./dia-run.js";
+import { isAndroidApp, shopInDia, APK_URL, applyResults, linesFrom, resultsHtml, bookmarkletHref, pickedAlternatives } from "./dia-run.js";
 
 const SECTIONS = [
   "Frutas y verduras", "Carne", "Pescado", "Lácteos y huevos", "Panadería",
@@ -394,37 +394,44 @@ function diaCard() {
       <button class="btn primary" data-act="dia-shop">Llenar carrito de Dia</button></div>`;
   }
   return `<div class="dia-card"><div><strong>Compra en Dia</strong>
-    <p class="muted small">Con la app de Android, Yes Chef mete la lista en tu carrito de dia.es y tú solo pagas.</p></div>
-    <a class="btn" href="${APK_URL}">Descargar app Android</a></div>`;
+    <p class="muted small">Yes Chef mete la lista en tu carrito de dia.es y tú solo pagas. En el móvil, con la app de Android; en el ordenador, con un botón en la barra de marcadores.</p></div>
+    <div class="row"><a class="btn primary" href="${APK_URL}">App Android</a>
+      <button class="btn" data-act="dia-bookmarklet">Botón para el ordenador</button></div></div>`;
 }
 
-async function diaShop() {
+function bookmarkletModal() {
+  openModal(`<div class="stack">
+    <h2>Botón para el ordenador</h2>
+    <p>Funciona en Chrome, Edge y Firefox del ordenador.</p>
+    <ol class="steps">
+      <li>Muestra la barra de marcadores (<kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>B</kbd>, o <kbd>⌘</kbd>+<kbd>Mayús</kbd>+<kbd>B</kbd> en Mac).</li>
+      <li><strong>Arrastra</strong> este botón hasta la barra de marcadores:
+        <div class="bm-wrap"><a class="btn primary bm" href="${bookmarkletHref()}" data-bookmarklet>Yes Chef → Dia</a></div></li>
+      <li>Entra en <a href="https://www.dia.es" target="_blank" rel="noopener">www.dia.es</a> con tu cuenta de Dia.</li>
+      <li>Pulsa el marcador <strong>Yes Chef → Dia</strong>. Se abre una ventanita de Yes Chef con tu lista: pulsa <strong>Llenar carrito</strong>.</li>
+      <li>Al terminar verás qué se ha añadido y qué no; lo añadido pasa a «En el carro». Revisa el carrito en Dia y <strong>paga tú</strong>.</li>
+    </ol>
+    <p class="muted small">Si el navegador bloquea la ventanita, permite las ventanas emergentes de dia.es. Tienes que haber entrado en Yes Chef en ese mismo navegador. El botón no guarda ni ve tu contraseña de Dia.</p>
+    <div class="row"><button class="btn link" data-act="close">Cerrar</button></div>
+  </div>`);
+}
+
+// Sin "lines": toda la lista pendiente. Con "lines": alternativas elegidas en el resumen.
+async function diaShop(lines = null) {
   const pending = S.shop.filter((i) => !i.checked);
   if (!pending.length) return toast("No hay nada pendiente en la lista");
-  const lines = pending.map((i) => ({ id: i.id, name: i.name, quantity: i.quantity, rule: i.buy_rule || "marca_blanca" }));
-  const res = await shopInDia(lines);
+  const res = await shopInDia(lines || linesFrom(pending));
   if (res?.type !== "done") {
     if (res?.type === "error") toast(`Dia: ${res.message}`, 6000);
     return;
   }
-  const added = res.results.filter((r) => r.action === "add");
-  const skipped = res.results.filter((r) => r.action !== "add");
-  const hasNote = pending.some((i) => "market_note" in i);
-  for (const r of added) {
-    const note = r.product ? `Dia: ${r.product.name}${r.units > 1 ? ` ×${r.units}` : ""}` : "";
-    const upd = hasNote ? { checked: true, market_note: note.slice(0, 200) } : { checked: true };
-    const { error } = await sb.from("shopping_items").update(upd).eq("id", r.id);
-    if (error) console.warn("marcar comprado:", error.message);
-  }
+  await applyResults(sb, pending, res.results);
   await loadShop();
   render();
-  const li = (r) => `<li><strong>${esc(r.name)}</strong><br><span class="muted small">${
-    r.product ? `${esc(r.product.name)}${r.units > 1 ? ` ×${r.units}` : ""} · ${esc(r.reason || "")}` : esc(r.reason || "")}</span></li>`;
+  S.diaRes = res;
   openModal(`<div class="stack">
     <h2>Carrito de Dia</h2>
-    <p>${added.length} añadidos${res.total != null ? `, el carrito suma ${String(res.total).replace(".", ",")} €` : ""}. Lo añadido ha pasado a «En el carro».</p>
-    ${skipped.length ? `<h3>Sin añadir (${skipped.length})</h3><ul class="dia-results">${skipped.map(li).join("")}</ul>` : ""}
-    ${added.length ? `<h3>Añadidos</h3><ul class="dia-results">${added.map(li).join("")}</ul>` : ""}
+    ${resultsHtml(res, esc)}
     <div class="row"><button class="btn primary" data-act="close">Vale</button></div>
   </div>`);
 }
@@ -702,6 +709,13 @@ document.addEventListener("click", async (e) => {
       case "to-shop": return await menuToShop();
       case "shop-edit": return shopEditModal(id);
       case "dia-shop": return await diaShop();
+      case "dia-bookmarklet": return bookmarkletModal();
+      case "dia-alts": {
+        const lines = pickedAlternatives($modal, S.diaRes);
+        if (!lines.length) return toast("Elige alguna alternativa");
+        closeModal();
+        return await diaShop(lines);
+      }
       case "market-new": return marketModal(null);
       case "market-edit": return marketModal(el.dataset.id);
       case "market-delete":

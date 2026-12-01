@@ -116,7 +116,7 @@ export function choose(line, items, rule = "marca_blanca") {
   const scored = (items || [])
     .map((p, rank) => ({ p, rank, score: matchScore(line.name, p.display_name, p.brand), waste: 0 }))
     .filter((x) => (x.p.units_in_stock ?? 1) > 0 && x.score >= WEAK);
-  if (!scored.length) return { action: "skip", reason: "No hay nada parecido en Dia" };
+  if (!scored.length) return { action: "skip", reason: "Dia no tiene uno que encaje" };
   for (const x of scored) x.waste = waste(line, x.p);
 
   // Mejor encaje primero; a igualdad, que no sobre mucho (más del doble); luego el orden de Dia.
@@ -140,4 +140,32 @@ export function choose(line, items, rule = "marca_blanca") {
   }
   if (pick.score < STRONG) reason += " (sustituto)";
   return { action: "add", product: pick.p, units: unitsNeeded(line.quantity, pick.p.display_name), reason };
+}
+
+// Alternativas para algo que no se ha podido añadir: productos en stock que comparten
+// alguna palabra con lo pedido (mejor si es la principal: "queso" para "queso manchego").
+export function alternatives(line, items, n = 4, exclude = new Set()) {
+  const want = tokens(line.name);
+  if (!want.length) return [];
+  return (items || [])
+    .map((p, rank) => {
+      const have = new Set(tokens(p.display_name));
+      return { p, rank, head: have.has(want[0]) ? 1 : 0, hits: want.filter((w) => have.has(w)).length };
+    })
+    .filter((x) => (x.p.units_in_stock ?? 1) > 0 && x.hits > 0 && !exclude.has(x.p.sku_id))
+    .sort((a, b) => b.head - a.head || b.hits - a.hits || a.rank - b.rank)
+    .slice(0, n)
+    .map((x) => x.p);
+}
+
+// Búsquedas cada vez más cortas para encontrar alternativas: "queso manchego curado",
+// "queso manchego", "queso".
+export function fallbackQueries(name) {
+  const words = String(name || "").trim().split(/\s+/).filter(Boolean);
+  const out = [];
+  for (let k = words.length - 1; k >= 1; k--) {
+    const q = words.slice(0, k).join(" ");
+    if (tokens(q).length) out.push(q);
+  }
+  return [...new Set(out)];
 }
