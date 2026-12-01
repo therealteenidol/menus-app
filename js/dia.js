@@ -1,7 +1,7 @@
 // Lógica del agente de compra para dia.es, sin dependencias del navegador.
-// Elige qué producto de Dia comprar para cada línea de la lista y cuántas unidades,
+// Elige qué producto del súper (Dia, de momento) comprar para cada línea de la lista y cuántas unidades,
 // según la regla de la línea:
-//   "marca_blanca": prefiere marca Dia; si no hay, el más parecido de otra marca.
+//   "marca_blanca": prefiere la marca del súper (own_brand); si no hay, el más parecido de otra marca.
 //   "similar":      el más parecido de cualquier marca, el más barato por kilo/litro.
 //   "saltar":       solo si hay uno que encaje de verdad; si no, se salta.
 
@@ -116,7 +116,7 @@ export function choose(line, items, rule = "marca_blanca") {
   const scored = (items || [])
     .map((p, rank) => ({ p, rank, score: matchScore(line.name, p.display_name, p.brand), waste: 0 }))
     .filter((x) => (x.p.units_in_stock ?? 1) > 0 && x.score >= WEAK);
-  if (!scored.length) return { action: "skip", reason: "Dia no tiene uno que encaje" };
+  if (!scored.length) return { action: "skip", reason: "No hay uno que encaje" };
   for (const x of scored) x.waste = waste(line, x.p);
 
   // Mejor encaje primero; a igualdad, que no sobre mucho (más del doble); luego el orden de Dia.
@@ -132,8 +132,9 @@ export function choose(line, items, rule = "marca_blanca") {
     if (!pick) return { action: "skip", reason: "No hay uno igual y la regla es saltar" };
     reason = "Encaja con la lista";
   } else if (rule === "marca_blanca") {
-    pick = strong.find((x) => x.p.dia_brand) || strong[0] || all.find((x) => x.p.dia_brand) || all[0];
-    reason = pick.p.dia_brand ? "Marca Dia" : "No hay marca Dia, otra marca";
+    const own = (x) => x.p.own_brand ?? x.p.dia_brand;
+    pick = strong.find(own) || strong[0] || all.find(own) || all[0];
+    reason = own(pick) ? "Marca blanca" : "No hay marca blanca, otra marca";
   } else {
     pick = strong[0] || all[0];
     reason = pick.score >= STRONG ? "Encaja con la lista" : "Sustituto parecido";

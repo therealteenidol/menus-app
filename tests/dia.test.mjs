@@ -62,7 +62,7 @@ test("marca blanca sin quantity coge lo primero de Dia que encaja", () => {
 test("tomate fresco no es tomate frito", () => {
   const r = choose({ name: "Tomates", quantity: "1 kg" }, tomate, "marca_blanca");
   assert.doesNotMatch(r.product.display_name, /frito|triturado/i);
-  assert.equal(r.reason, "No hay marca Dia, otra marca");
+  assert.equal(r.reason, "No hay marca blanca, otra marca");
 });
 
 test("leche no es arroz con leche", () => {

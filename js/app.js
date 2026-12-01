@@ -1,6 +1,7 @@
 // Yes Chef: app (sin compilación, JavaScript moderno del navegador)
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm";
 import { aggregateIngredients } from "./shopping.js";
+import { MARKETS, marketFor } from "./markets.js";
 import { isAndroidApp, shopInDia, APK_URL, applyResults, linesFrom, resultsHtml, bookmarkletHref, pickedAlternatives } from "./dia-run.js";
 
 const SECTIONS = [
@@ -385,33 +386,48 @@ function mainMarket() {
   return S.markets.find((m) => m.is_main) || S.markets[0] || null;
 }
 
-function diaCard() {
+// Supermercado con el que se compra: el principal, si tiene asistente (si no hay ninguno, Dia)
+function shopMarket() {
   const m = mainMarket();
-  if (m && !/(^|\.)dia\.es$/i.test(new URL(m.url).hostname)) return "";
-  if (isAndroidApp()) {
-    return `<div class="dia-card"><div><strong>Compra en Dia</strong>
-      <p class="muted small">Mete los ${S.shop.filter((i) => !i.checked).length} productos pendientes en tu carrito de dia.es. El pago lo haces tú.</p></div>
-      <button class="btn primary" data-act="dia-shop">Llenar carrito de Dia</button></div>`;
+  if (!m) return { preset: MARKETS[0], saved: null };
+  return { preset: marketFor(m.url), saved: m };
+}
+
+function diaCard() {
+  const { preset, saved } = shopMarket();
+  if (!preset?.assistant) {
+    return saved ? `<div class="dia-card"><div><strong>Compra en ${esc(saved.name)}</strong>
+      <p class="muted small">El asistente que llena el carrito todavía no funciona con ${esc(saved.name)}. De momento está disponible para ${MARKETS.filter((x) => x.assistant).map((x) => x.name).join(", ")}.</p></div>
+      <a class="btn" href="${esc(saved.url)}" target="_blank" rel="noopener">Abrir ${esc(saved.name)}</a></div>` : "";
   }
-  return `<div class="dia-card"><div><strong>Compra en Dia</strong>
-    <p class="muted small">Yes Chef mete la lista en tu carrito de dia.es y tú solo pagas. En el móvil, con la app de Android; en el ordenador, con un botón en la barra de marcadores.</p></div>
+  const n = esc(preset.name);
+  if (isAndroidApp()) {
+    return `<div class="dia-card"><div><strong>Compra en ${n}</strong>
+      <p class="muted small">Mete los ${S.shop.filter((i) => !i.checked).length} productos pendientes en tu carrito de ${n}. El pago lo haces tú.</p></div>
+      <button class="btn primary" data-act="dia-shop">Llenar carrito de ${n}</button></div>`;
+  }
+  return `<div class="dia-card"><div><strong>Compra en ${n}</strong>
+    <p class="muted small">Yes Chef mete la lista en tu carrito de ${n} y tú solo pagas. En el móvil, con la app de Android; en el ordenador, con un botón en la barra de marcadores.</p></div>
     <div class="row"><a class="btn primary" href="${APK_URL}">App Android</a>
       <button class="btn" data-act="dia-bookmarklet">Botón para el ordenador</button></div></div>`;
 }
 
 function bookmarkletModal() {
+  const { preset } = shopMarket();
+  const m = preset?.assistant ? preset : MARKETS[0];
+  const host = new URL(m.url).hostname;
   openModal(`<div class="stack">
     <h2>Botón para el ordenador</h2>
-    <p>Funciona en Chrome, Edge y Firefox del ordenador.</p>
+    <p>Funciona en Chrome, Edge y Firefox del ordenador, y con todos los supermercados que tienen asistente (${MARKETS.filter((x) => x.assistant).map((x) => x.name).join(", ")}).</p>
     <ol class="steps">
       <li>Muestra la barra de marcadores (<kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>B</kbd>, o <kbd>⌘</kbd>+<kbd>Mayús</kbd>+<kbd>B</kbd> en Mac).</li>
       <li><strong>Arrastra</strong> este botón hasta la barra de marcadores:
-        <div class="bm-wrap"><a class="btn primary bm" href="${bookmarkletHref()}" data-bookmarklet>Yes Chef → Dia</a></div></li>
-      <li>Entra en <a href="https://www.dia.es" target="_blank" rel="noopener">www.dia.es</a> con tu cuenta de Dia.</li>
-      <li>Pulsa el marcador <strong>Yes Chef → Dia</strong>. Se abre una ventanita de Yes Chef con tu lista: pulsa <strong>Llenar carrito</strong>.</li>
-      <li>Al terminar verás qué se ha añadido y qué no; lo añadido pasa a «En el carro». Revisa el carrito en Dia y <strong>paga tú</strong>.</li>
+        <div class="bm-wrap"><a class="btn primary bm" href="${bookmarkletHref()}" data-bookmarklet>Yes Chef</a></div></li>
+      <li>Entra en <a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(host)}</a> con tu cuenta de ${esc(m.name)}.</li>
+      <li>Pulsa el marcador <strong>Yes Chef</strong>. Se abre una ventanita de Yes Chef con tu lista: pulsa <strong>Llenar carrito</strong>.</li>
+      <li>Al terminar verás qué se ha añadido y qué no; lo añadido pasa a «En el carro». Revisa el carrito y <strong>paga tú</strong>.</li>
     </ol>
-    <p class="muted small">Si el navegador bloquea la ventanita, permite las ventanas emergentes de dia.es. Tienes que haber entrado en Yes Chef en ese mismo navegador. El botón no guarda ni ve tu contraseña de Dia.</p>
+    <p class="muted small">Si el navegador bloquea la ventanita, permite las ventanas emergentes de la web del súper. Tienes que haber entrado en Yes Chef en ese mismo navegador. El botón no guarda ni ve tu contraseña del supermercado. Si ya tenías el botón «Yes Chef → Dia», sigue valiendo para Dia.</p>
     <div class="row"><button class="btn link" data-act="close">Cerrar</button></div>
   </div>`);
 }
@@ -420,17 +436,17 @@ function bookmarkletModal() {
 async function diaShop(lines = null) {
   const pending = S.shop.filter((i) => !i.checked);
   if (!pending.length) return toast("No hay nada pendiente en la lista");
-  const res = await shopInDia(lines || linesFrom(pending));
+  const res = await shopInDia(lines || linesFrom(pending), shopMarket().preset || MARKETS[0]);
   if (res?.type !== "done") {
     if (res?.type === "error") toast(`Dia: ${res.message}`, 6000);
     return;
   }
-  await applyResults(sb, pending, res.results);
+  await applyResults(sb, pending, res.results, res.market);
   await loadShop();
   render();
   S.diaRes = res;
   openModal(`<div class="stack">
-    <h2>Carrito de Dia</h2>
+    <h2>Carrito de ${esc(res.market || "Dia")}</h2>
     ${resultsHtml(res, esc)}
     <div class="row"><button class="btn primary" data-act="close">Vale</button></div>
   </div>`);
@@ -552,7 +568,7 @@ function marketsCard() {
     : `<p class="muted">Todavía no hay supermercados.</p>`;
   return `<article class="card">
     <h2>Supermercados</h2>
-    <p class="muted small">Dónde hacéis la compra online. Más adelante, el asistente de compra entrará con estos datos para llenar el carrito (y se parará antes de pagar).
+    <p class="muted small">Dónde hacéis la compra online. El <strong>principal</strong> es donde el asistente llena el carrito (y se para antes de pagar). Elige uno de la lista o escribe otra web.
     ${admin ? "Las contraseñas se guardan cifradas y nunca se vuelven a mostrar, ni siquiera a ti." : "Solo el administrador puede añadirlos o cambiarlos."}</p>
     ${list}
     ${admin ? `<div class="row"><button class="btn primary" data-act="market-new">Añadir supermercado</button></div>` : ""}
@@ -566,6 +582,10 @@ function marketModal(id) {
   const val = (k, d = "") => esc(m ? m[k] : d);
   openModal(`<form data-form="market" class="stack" ${m ? `data-id="${m.id}"` : ""}>
     <h2>${m ? "Editar supermercado" : "Nuevo supermercado"}</h2>
+    <label>Elige uno<select name="preset">
+      ${MARKETS.map((x) => `<option value="${x.key}" ${(m ? marketFor(m.url)?.key === x.key : first && x.key === "dia") ? "selected" : ""}>${esc(x.name)}${x.assistant ? " · llena el carrito solo" : ""}</option>`).join("")}
+      <option value="" ${m && !marketFor(m.url) ? "selected" : ""} ${!m && !first ? "selected" : ""}>Otro (escribe la web)</option>
+    </select></label>
     <label>Nombre<input name="name" value="${val("name", first ? "Dia" : "")}" required maxlength="80" placeholder="Dia"></label>
     <label>Web<input name="url" type="url" inputmode="url" value="${val("url", first ? "https://www.dia.es" : "")}" required maxlength="300" placeholder="https://www.dia.es"></label>
     <label>Usuario o email <span class="muted small">(opcional)</span><input name="username" value="${val("username")}" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
@@ -573,7 +593,7 @@ function marketModal(id) {
       <input name="password" type="password" maxlength="200" autocomplete="new-password" placeholder="${m?.has_password ? "••••••••" : ""}"></label>
     ${m?.has_password ? `<label class="inline"><input type="checkbox" name="clear_password"> Borrar la contraseña guardada</label>` : ""}
     <label class="inline"><input type="checkbox" name="is_main" ${(m ? m.is_main : first) ? "checked" : ""}> Supermercado principal</label>
-    <p class="muted small">La contraseña se envía por conexión segura, se guarda cifrada y no se puede volver a ver desde la app. Solo la usará el asistente de compra.</p>
+    <p class="muted small">No hace falta la contraseña: el asistente usa la sesión que abras en la web del súper (en la app o en tu navegador). Si la guardas, va cifrada y no se puede volver a ver desde la app.</p>
     <div class="row"><button class="btn primary">Guardar</button>
       ${m ? `<button type="button" class="btn danger" data-act="market-delete" data-id="${m.id}">Borrar</button>` : ""}
       <button type="button" class="btn link" data-act="close">Cancelar</button></div>
@@ -778,6 +798,18 @@ document.addEventListener("click", async (e) => {
 
 document.addEventListener("change", async (e) => {
   const el = e.target;
+  // Al elegir un supermercado de la lista, se rellenan nombre y web
+  if (el.name === "preset" && el.form?.dataset.form === "market") {
+    const p = MARKETS.find((x) => x.key === el.value);
+    if (p) {
+      el.form.elements.name.value = p.name;
+      el.form.elements.url.value = p.url;
+    } else {
+      el.form.elements.url.value = "";
+      el.form.elements.url.focus();
+    }
+    return;
+  }
   if (el.dataset.act !== "toggle") return;
   const id = Number(el.dataset.id);
   const item = S.shop.find((i) => i.id === id);

@@ -11,7 +11,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONException;
 
 /**
- * Abre dia.es en una pantalla propia (con la sesión de Dia del usuario guardada en el móvil),
+ * Abre la web del supermercado (Dia, Mercadona…) en una pantalla propia (con la sesión de Dia del usuario guardada en el móvil),
  * ejecuta allí el script de YesChef que llena el carrito y devuelve el resultado a la web.
  */
 @CapacitorPlugin(name = "DiaShop")
@@ -28,6 +28,8 @@ public class DiaShopPlugin extends Plugin {
         DiaActivity.pendingScript = script;
         Intent intent = new Intent(getContext(), DiaActivity.class);
         intent.putExtra("url", call.getString("url", "https://www.dia.es/"));
+        intent.putExtra("hosts", call.getString("hosts", "dia.es"));
+        intent.putExtra("title", call.getString("title", "Dia"));
         startActivityForResult(call, intent, "onDiaClosed");
     }
 
