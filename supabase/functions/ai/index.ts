@@ -11,6 +11,10 @@
 //                                               (solo admin) crea o edita un supermercado; la contraseña
 //                                               se guarda cifrada y nunca se devuelve
 //   delete_supermarket { id }                   (solo admin) borra un supermercado y su contraseña
+//   ai_status                                   si hay key propia y, si no, los usos de prueba del mes
+//
+// Si la familia no tiene key, generate_week / ingredients / regenerate usan la clave de prueba
+// (secreto ANTHROPIC_API_KEY_DEFAULT) con límite de usos: ver "Clave de prueba" más abajo.
 
 import Anthropic from "npm:@anthropic-ai/sdk@1.7.0";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.119.0";
@@ -537,6 +541,54 @@ async function supermarketAction(
 
 // ---------- Servidor ----------
 
+// ---------- Clave de prueba (por defecto) ----------
+//
+// Secretos de la función (Edge Functions > Secrets), todos opcionales salvo la clave:
+//   ANTHROPIC_API_KEY_DEFAULT  clave de Claude que se usa si la familia no ha puesto la suya
+//   AI_TRIAL_FAMILY_LIMIT      llamadas a la IA al mes por familia (por defecto 60)
+//   AI_TRIAL_GLOBAL_LIMIT      llamadas al mes entre todas las familias (por defecto 1000; 0 = sin límite)
+//   AI_TRIAL_UNTIL             último día de la prueba, AAAA-MM-DD (vacío = sin fecha de fin)
+//   AI_TRIAL_MODEL             modelo para la prueba (vacío = el que elija la familia)
+
+type Trial = { key: string; familyLimit: number; globalLimit: number; until: string; model: string };
+
+function trialConfig(): Trial | null {
+  const key = (Deno.env.get("ANTHROPIC_API_KEY_DEFAULT") ?? "").trim();
+  if (!key) return null;
+  const num = (name: string, def: number) => {
+    const v = Number(Deno.env.get(name));
+    return Number.isFinite(v) && (Deno.env.get(name) ?? "").trim() !== "" ? Math.floor(v) : def;
+  };
+  const familyLimit = num("AI_TRIAL_FAMILY_LIMIT", 60);
+  if (familyLimit <= 0) return null;
+  const until = (Deno.env.get("AI_TRIAL_UNTIL") ?? "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(until) && new Date().toISOString().slice(0, 10) > until) return null;
+  const model = (Deno.env.get("AI_TRIAL_MODEL") ?? "").trim();
+  return {
+    key, familyLimit, globalLimit: Math.max(0, num("AI_TRIAL_GLOBAL_LIMIT", 1000)), until,
+    model: MODELS.includes(model) ? model : "",
+  };
+}
+
+// Para que la app sepa si puede usar la IA y cuántos usos de prueba quedan
+async function aiStatus(admin: SupabaseClient, familyId: string) {
+  const { data: secret } = await admin.from("family_secrets").select("family_id").eq("family_id", familyId).maybeSingle();
+  const trial = trialConfig();
+  if (secret || !trial) return { own_key: !!secret, trial: null };
+  const month = new Date().toISOString().slice(0, 7) + "-01";
+  const { data: row } = await admin.from("ai_trial_usage").select("calls").eq("family_id", familyId).eq("month", month).maybeSingle();
+  return { own_key: false, trial: { used: row?.calls ?? 0, limit: trial.familyLimit, until: trial.until || null } };
+}
+
+function runAction(action: string, db: SupabaseClient, family: Family, apiKey: string, body: Record<string, unknown>) {
+  switch (action) {
+    case "generate_week": return generateWeek(db, family, apiKey, body);
+    case "ingredients": return fillIngredients(db, family, apiKey, body);
+    case "regenerate": return regenerate(db, family, apiKey, body);
+    default: throw new UserError("Acción desconocida", 404);
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const json = (data: unknown, status = 200) =>
@@ -587,20 +639,47 @@ Deno.serve(async (req) => {
       return json(await supermarketAction(admin, family.id, action, body));
     }
 
+    if (action === "ai_status") return json(await aiStatus(admin, family.id));
+    if (!["generate_week", "ingredients", "regenerate"].includes(action)) throw new UserError("Acción desconocida", 404);
+
     const { data: secret } = await admin.from("family_secrets").select("api_key_enc").eq("family_id", family.id).maybeSingle();
-    if (!secret) throw new UserError("Falta la API key de Claude. Añádela en Familia > Inteligencia artificial.", 409);
-    let apiKey: string;
-    try {
-      apiKey = await decrypt(secret.api_key_enc);
-    } catch {
-      throw new UserError("No se pudo descifrar la API key. Vuelve a guardarla en Familia.", 409);
+    if (secret) {
+      let apiKey: string;
+      try {
+        apiKey = await decrypt(secret.api_key_enc);
+      } catch {
+        throw new UserError("No se pudo descifrar la API key. Vuelve a guardarla en Familia.", 409);
+      }
+      return json(await runAction(action, db, family, apiKey, body));
     }
 
-    switch (action) {
-      case "generate_week": return json(await generateWeek(db, family, apiKey, body));
-      case "ingredients": return json(await fillIngredients(db, family, apiKey, body));
-      case "regenerate": return json(await regenerate(db, family, apiKey, body));
-      default: throw new UserError("Acción desconocida", 404);
+    // Sin clave propia: clave de prueba, con límite de usos
+    const trial = trialConfig();
+    if (!trial) throw new UserError("Falta la API key de Claude. Añádela en Familia > Inteligencia artificial.", 409);
+    const { data: used, error: rpcError } = await admin.rpc("reserve_ai_trial_call", {
+      fid: family.id, family_limit: trial.familyLimit, global_limit: trial.globalLimit,
+    });
+    if (rpcError) {
+      console.error(rpcError);
+      throw new UserError("Falta ejecutar la migración 0006_ai_trial.sql en Supabase (mira el README).", 500);
+    }
+    if (used === -1) {
+      throw new UserError(
+        `Habéis usado los ${trial.familyLimit} usos de IA de prueba de este mes. ` +
+          "Para seguir, añadid vuestra API key de Claude en Familia > Inteligencia artificial.", 429,
+      );
+    }
+    if (used === -2) {
+      throw new UserError(
+        "La IA de prueba ha llegado a su límite este mes. Añadid vuestra API key de Claude en Familia > Inteligencia artificial.", 429,
+      );
+    }
+    try {
+      const out = await runAction(action, db, { ...family, ai_model: trial.model || family.ai_model }, trial.key, body);
+      return json({ ...out, trial: { used, limit: trial.familyLimit } });
+    } catch (e) {
+      await admin.rpc("refund_ai_trial_call", { fid: family.id });
+      throw e;
     }
   } catch (e) {
     if (e instanceof UserError) return json({ error: e.message }, e.status);

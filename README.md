@@ -121,6 +121,26 @@ Cada comida del menú puede tener un plato común y, además, platos distintos p
 
 Al generar la semana hay una casilla para desactivar los platos distintos si una semana preferís un único menú para todos.
 
+## IA de prueba (clave por defecto)
+
+Si una familia no ha puesto su API key de Claude, la app puede usar una clave tuya para que pruebe la IA sin configurar nada. La clave vive solo como secreto de la función en Supabase: nunca va a GitHub ni al navegador. Cada familia tiene un límite de usos al mes (cada «Generar semana», cada tanda de ingredientes y cada «Cambiar este plato» cuenta uno), y hay otro límite total entre todas las familias. Si Claude falla, el uso no se descuenta. En cuanto la familia pone su propia key, se usa la suya y deja de contar.
+
+1. **SQL Editor → New query**: pega [`supabase/migrations/0006_ai_trial.sql`](supabase/migrations/0006_ai_trial.sql) y pulsa **Run**.
+2. Crea una API key en [console.anthropic.com](https://console.anthropic.com) → *API Keys* (mejor una solo para esto, llamada p. ej. «yeschef-prueba»). En **Settings → Limits** pon un límite de gasto mensual: es la red de seguridad final.
+3. En Supabase, **Edge Functions → Secrets**, añade:
+
+   | Secreto | Valor | ¿Obligatorio? |
+   |---|---|---|
+   | `ANTHROPIC_API_KEY_DEFAULT` | tu API key (`sk-ant-…`) | Sí |
+   | `AI_TRIAL_FAMILY_LIMIT` | usos al mes por familia (por defecto `60`) | No |
+   | `AI_TRIAL_GLOBAL_LIMIT` | usos al mes entre todas las familias (por defecto `1000`, `0` = sin límite) | No |
+   | `AI_TRIAL_UNTIL` | último día de la prueba, `AAAA-MM-DD` (vacío = sin fin) | No |
+   | `AI_TRIAL_MODEL` | `claude-sonnet-5-5` o `claude-haiku-5-5` para que la prueba salga más barata (vacío = el modelo que elija la familia) | No |
+
+4. **Edge Functions → ai → Code**: sustituye el código por el nuevo [`supabase/functions/ai/index.ts`](supabase/functions/ai/index.ts) y pulsa **Deploy**.
+
+Para cortar la prueba basta con borrar el secreto `ANTHROPIC_API_KEY_DEFAULT` (o poner `AI_TRIAL_FAMILY_LIMIT` a `0`). Lo gastado por cada familia se ve en **Table Editor → ai_trial_usage**.
+
 ## Compra en el súper con la app Android
 
 Lo que sigue vale igual para **Mercadona y Carrefour**: se usa el supermercado principal de la familia. En Carrefour el carrito se llena sin entrar en la cuenta y Carrefour la pide al abrir el carrito; en Mercadona hay que entrar antes.
