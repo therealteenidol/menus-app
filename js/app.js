@@ -67,13 +67,21 @@ function toast(msg, ms = 3500) {
 }
 function fail(e) {
   console.error(e);
-  toast(e?.message || String(e), 6000);
+  let msg = e?.message || String(e);
+  if (/members/.test(msg) && /column|schema cache/i.test(msg)) {
+    msg = "Falta actualizar la base de datos: ejecuta supabase/migrations/0004_menu_variants.sql en Supabase (mira el README).";
+  }
+  toast(msg, 6000);
 }
 function check({ data, error }) {
   if (error) throw new Error(error.message);
   return data;
 }
 const isAdmin = () => S.profile?.role === "admin";
+const own = (i) => (i.members || []).filter((id) => S.members.some((m) => m.id === id));
+const isVariant = (i) => (i.members || []).length > 0;
+const memberName = (id) => S.members.find((m) => m.id === id)?.name || "?";
+const slotItems = (day, meal) => S.menu.filter((i) => i.day === day && i.meal === meal);
 const familyMeals = () => (S.family?.meals?.length ? MEALS.filter((m) => S.family.meals.includes(m)) : ["comida", "cena"]);
 
 async function callAI(body) {
@@ -192,7 +200,6 @@ function noFamilyView() {
 // ---------- Menú ----------
 function menuView() {
   const meals = familyMeals();
-  const byKey = new Map(S.menu.map((i) => [`${i.day}-${i.meal}`, i]));
   const missing = S.menu.filter((i) => i.dish && i.ingredients === null).length;
   const hasKey = !!S.family.api_key_hint;
   const today = ymd(new Date());
@@ -202,13 +209,17 @@ function menuView() {
     const label = new Date(date + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short" });
     days += `<section class="day ${date === today ? "today" : ""}"><h3>${DAYS[d]} <small>${label}</small>${date === today ? `<span class="badge">Hoy</span>` : ""}</h3>`;
     for (const m of meals) {
-      const it = byKey.get(`${d}-${m}`);
+      const items = slotItems(d, m);
+      const it = items.find((i) => !isVariant(i));
+      const vars = items.filter((i) => isVariant(i) && i.dish && own(i).length);
+      const pending = items.some((i) => i.dish && i.ingredients === null);
       days += `<button class="meal" data-act="dish" data-day="${d}" data-meal="${m}">
         <span class="meal-name">${MEAL_LABEL[m]}</span>
-        ${it?.dish
-          ? `<span class="dish">${esc(it.dish)}</span>${it.notes ? `<span class="notes">${esc(it.notes)}</span>` : ""}
-             ${it.ingredients === null ? `<span class="badge">ingredientes pendientes</span>` : ""}`
-          : `<span class="dish empty">Añadir plato</span>`}
+        ${it?.dish ? `<span class="dish">${esc(it.dish)}</span>${it.notes ? `<span class="notes">${esc(it.notes)}</span>` : ""}` : ""}
+        ${vars.map((v) => `<span class="variant"><span class="who">${esc(own(v).map(memberName).join(", "))}</span>
+          <span class="dish">${esc(v.dish)}</span></span>`).join("")}
+        ${!it?.dish && !vars.length ? `<span class="dish empty">Añadir plato</span>` : ""}
+        ${pending ? `<span class="badge">ingredientes pendientes</span>` : ""}
       </button>`;
     }
     days += `</section>`;
@@ -228,25 +239,62 @@ function menuView() {
     ${days}`;
 }
 
-function dishModal(day, meal) {
-  const it = S.menu.find((i) => i.day === day && i.meal === meal);
+function dishModal(day, meal, addVariant = false) {
+  const items = slotItems(day, meal);
+  const it = items.find((i) => !isVariant(i));
+  const vars = items.filter(isVariant);
   const hasKey = !!S.family.api_key_hint;
-  const ing = it?.ingredients;
-  openModal(`<form data-form="dish" class="stack" data-day="${day}" data-meal="${meal}" data-id="${it?.id ?? ""}">
-    <h2>${DAYS[day]} · ${MEAL_LABEL[meal]}</h2>
-    <label>Plato<input name="dish" value="${esc(it?.dish)}" maxlength="200" placeholder="P. ej. Lentejas con verduras"></label>
-    <label>Nota<input name="notes" value="${esc(it?.notes)}" maxlength="500" placeholder="Opcional"></label>
-    ${ing === null && it?.dish ? `<p class="muted small">Ingredientes pendientes de calcular.</p>` : ""}
-    ${ing?.length ? `<details><summary>Ingredientes (${ing.length})</summary><ul class="ing">${ing.map((i) => `<li>${esc(i.name)} <span class="muted">${esc(i.quantity)}</span></li>`).join("")}</ul></details>` : ""}
-    <div class="row"><button class="btn primary">Guardar</button>
-      ${it ? `<button type="button" class="btn danger" data-act="dish-delete" data-id="${it.id}">Quitar</button>` : ""}
-      <button type="button" class="btn link" data-act="close">Cancelar</button></div>
-  </form>
-  ${it && hasKey ? `<form data-form="regen" class="stack card" data-id="${it.id}">
+  const covered = new Set(vars.flatMap(own));
+  const free = S.members.filter((m) => !covered.has(m.id));
+  const canSplit = S.members.length > 1;
+
+  const ingList = (x) => {
+    const ing = x?.ingredients;
+    if (ing === null && x?.dish) return `<p class="muted small">Ingredientes pendientes de calcular.</p>`;
+    return ing?.length
+      ? `<details><summary>Ingredientes (${ing.length})</summary><ul class="ing">${ing.map((i) => `<li>${esc(i.name)} <span class="muted">${esc(i.quantity)}</span></li>`).join("")}</ul></details>`
+      : "";
+  };
+  const regen = (x) => x && hasKey ? `<form data-form="regen" class="stack card" data-id="${x.id}">
     <h3>Otra idea con IA</h3>
     <label>¿Qué te apetece? (opcional)<input name="hint" placeholder="P. ej. algo con pollo, más ligero, que no lleve horno"></label>
     <button class="btn">Cambiar este plato</button>
-  </form>` : ""}`);
+  </form>` : "";
+  const dishForm = (x, variant) => {
+    const mine = new Set(x ? own(x) : []);
+    const picks = variant ? `<fieldset><legend>¿Para quién?</legend><div class="member-picks">
+      ${S.members.map((m) => {
+        const taken = covered.has(m.id) && !mine.has(m.id);
+        return `<label class="inline"><input type="checkbox" name="members" value="${m.id}" ${mine.has(m.id) ? "checked" : ""} ${taken ? "disabled" : ""}> ${esc(m.name)}${taken ? ` <span class="muted small">(ya tiene otro)</span>` : ""}</label>`;
+      }).join("")}</div></fieldset>` : "";
+    const title = variant
+      ? "Plato distinto"
+      : vars.length ? (free.length ? `Para ${free.map((m) => esc(m.name)).join(", ")}` : "Plato común (ahora nadie lo come)") : "Para todos";
+    return `<form data-form="dish" class="stack ${variant ? "card variant-form" : ""}" data-day="${day}" data-meal="${meal}" data-id="${x?.id ?? ""}" ${variant ? "data-variant" : ""}>
+      <h3>${title}</h3>
+      ${picks}
+      <label>Plato<input name="dish" value="${esc(x?.dish)}" maxlength="200" placeholder="${variant ? "P. ej. la misma receta sin gluten" : "P. ej. Lentejas con verduras"}"></label>
+      <label>Nota<input name="notes" value="${esc(x?.notes)}" maxlength="500" placeholder="Opcional"></label>
+      ${ingList(x)}
+      <div class="row"><button class="btn primary">Guardar</button>
+        ${x ? `<button type="button" class="btn danger" data-act="dish-delete" data-id="${x.id}">Quitar</button>` : ""}
+        ${!variant ? `<button type="button" class="btn link" data-act="close">Cerrar</button>` : ""}</div>
+    </form>`;
+  };
+
+  openModal(`<h2>${DAYS[day]} · ${MEAL_LABEL[meal]}</h2>
+    ${dishForm(it, false)}
+    ${regen(it)}
+    ${vars.map((v) => dishForm(v, true) + regen(v)).join("")}
+    ${addVariant ? dishForm(null, true) : ""}
+    ${canSplit && !addVariant && free.length ? `<div class="row"><button type="button" class="btn" data-act="variant-new" data-day="${day}" data-meal="${meal}">Plato distinto para alguien</button></div>
+      <p class="muted small">Si a alguien no le va el plato común, ponle uno propio. La lista de la compra suma los ingredientes de todos los platos.</p>` : ""}`);
+}
+
+// Cuando cambia quién tiene plato propio, el común cambia de raciones: hay que recalcular sus ingredientes
+async function invalidateCommon(day, meal) {
+  const common = slotItems(day, meal).find((i) => !isVariant(i) && i.dish && i.ingredients !== null);
+  if (common) check(await sb.from("menu_items").update({ ingredients: null }).eq("id", common.id));
 }
 
 function generateModal() {
@@ -254,6 +302,7 @@ function generateModal() {
   openModal(`<form data-form="generate" class="stack">
     <h2>Generar la semana</h2>
     <p class="muted small">Se tendrán en cuenta los gustos y alergias de todos y los tips de la familia${S.family.tips ? "" : " (puedes añadir tips en Familia)"}.</p>
+    ${S.members.length > 1 ? `<label class="inline"><input type="checkbox" name="variants" ${localStorage.getItem("noVariants") ? "" : "checked"}> Permitir platos distintos para cada uno cuando los gustos no encajen</label>` : ""}
     ${S.menu.length ? `<p class="notice">Se sustituirá el menú actual de esta semana.</p>` : ""}
     <label>Indicaciones solo para esta semana (opcional)
       <textarea name="instructions" rows="3" placeholder="P. ej. el jueves cenamos fuera; aprovechar el pollo que sobró">${esc(last)}</textarea></label>
@@ -580,11 +629,15 @@ document.addEventListener("click", async (e) => {
         await loadMenu();
         return render();
       case "dish": return dishModal(Number(el.dataset.day), el.dataset.meal);
-      case "dish-delete":
+      case "variant-new": return dishModal(Number(el.dataset.day), el.dataset.meal, true);
+      case "dish-delete": {
+        const gone = S.menu.find((i) => i.id === id);
         check(await sb.from("menu_items").delete().eq("id", id));
+        if (gone && isVariant(gone)) await invalidateCommon(gone.day, gone.meal);
         closeModal();
         await loadMenu();
         return render();
+      }
       case "generate": return generateModal();
       case "ingredients": return await runIngredients();
       case "to-shop": return await menuToShop();
@@ -709,17 +762,26 @@ document.addEventListener("submit", async (e) => {
         const dish = v("dish").slice(0, 200);
         const notes = v("notes").slice(0, 500);
         const id = form.dataset.id ? Number(form.dataset.id) : null;
+        const day = Number(form.dataset.day), meal = form.dataset.meal;
+        const variant = form.dataset.variant !== undefined;
+        const members = variant ? fd.getAll("members").map(String) : [];
+        if (variant && !members.length) throw new Error("Marca para quién es este plato.");
+        if (variant && !dish && !id) throw new Error("Escribe el plato.");
         const prev = S.menu.find((i) => i.id === id);
-        if (id) {
+        const sameMembers = prev && [...own(prev)].sort().join() === [...members].sort().join();
+        if (id && variant && !dish) {
+          check(await sb.from("menu_items").delete().eq("id", id));
+        } else if (id) {
           const patch = { dish, notes };
-          if (prev?.dish !== dish) patch.ingredients = null;
+          if (variant) patch.members = members;
+          if (prev?.dish !== dish || (variant && !sameMembers)) patch.ingredients = null;
           check(await sb.from("menu_items").update(patch).eq("id", id));
         } else if (dish) {
-          check(await sb.from("menu_items").upsert({
-            family_id: S.family.id, week_start: S.week, day: Number(form.dataset.day), meal: form.dataset.meal,
-            dish, notes, ingredients: null,
-          }, { onConflict: "family_id,week_start,day,meal" }));
+          check(await sb.from("menu_items").insert({
+            family_id: S.family.id, week_start: S.week, day, meal, members, dish, notes, ingredients: null,
+          }));
         }
+        if (variant && (!sameMembers || (prev?.dish ? 1 : 0) !== (dish ? 1 : 0))) await invalidateCommon(day, meal);
         closeModal();
         await loadMenu();
         render();
@@ -741,11 +803,16 @@ document.addEventListener("submit", async (e) => {
       case "generate": {
         const instructions = v("instructions");
         localStorage.setItem("lastInstructions", instructions);
+        const variants = S.members.length > 1 && fd.get("variants") === "on";
+        if (S.members.length > 1) {
+          if (variants) localStorage.removeItem("noVariants");
+          else localStorage.setItem("noVariants", "1");
+        }
         closeModal();
         S.aiBusy = "Pensando el menú de la semana… (puede tardar un minuto)";
         render();
         try {
-          await callAI({ action: "generate_week", week_start: S.week, instructions });
+          await callAI({ action: "generate_week", week_start: S.week, instructions, variants });
           await loadMenu();
         } finally {
           S.aiBusy = "";

@@ -27,6 +27,7 @@ manifest.webmanifest, sw.js, icons/  lo que la hace instalable (PWA)
 supabase/migrations/0001_init.sql    tablas, seguridad y funciones de la base de datos
 supabase/migrations/0002_grants.sql  permisos de las tablas
 supabase/migrations/0003_supermarkets.sql  supermercados y sus contraseñas cifradas
+supabase/migrations/0004_menu_variants.sql platos distintos por miembro
 supabase/functions/ai/index.ts       función que habla con Claude
 ```
 
@@ -38,6 +39,7 @@ supabase/functions/ai/index.ts       función que habla con Claude
 2. Cuando termine de crearse, ve a **SQL Editor → New query**, pega todo el contenido de [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) y pulsa **Run**. Debe terminar con *Success*.
 3. Haz lo mismo con [`supabase/migrations/0002_grants.sql`](supabase/migrations/0002_grants.sql) (da a la app permiso para usar las tablas; sin él sale *permission denied for table profiles*).
 4. Y con [`supabase/migrations/0003_supermarkets.sql`](supabase/migrations/0003_supermarkets.sql) (crea los supermercados de la familia).
+5. Y con [`supabase/migrations/0004_menu_variants.sql`](supabase/migrations/0004_menu_variants.sql) (permite platos distintos para cada miembro).
 
 ### 2. Configurar el inicio de sesión
 
@@ -102,6 +104,15 @@ Si ya tenías la app funcionando antes de que existiera la sección **Supermerca
 2. **Edge Functions → ai → Code**: sustituye el código por el nuevo [`supabase/functions/ai/index.ts`](supabase/functions/ai/index.ts) y pulsa **Deploy**. El secreto `APP_ENCRYPTION_KEY` no se toca: se usa la misma clave para cifrar las contraseñas.
 
 Si te saltas el paso 2, al guardar un supermercado la app avisa de que la función está desactualizada.
+
+## Actualizar una instalación que ya funciona (platos distintos por miembro)
+
+Cada comida del menú puede tener un plato común y, además, platos distintos para quien no quiera o no pueda comer el común. La IA pone un solo plato cuando los gustos encajan y una variante para alguien cuando chocan (alergias, cosas que no le gustan, vegetariano…), y reparte los favoritos de cada uno durante la semana. Al tocar una comida puedes añadir a mano un **Plato distinto para alguien**. La lista de la compra suma los ingredientes de todos los platos, cada uno con sus raciones.
+
+1. **SQL Editor → New query**: pega [`supabase/migrations/0004_menu_variants.sql`](supabase/migrations/0004_menu_variants.sql) y pulsa **Run**.
+2. **Edge Functions → ai → Code**: sustituye el código por el nuevo [`supabase/functions/ai/index.ts`](supabase/functions/ai/index.ts) y pulsa **Deploy**.
+
+Al generar la semana hay una casilla para desactivar los platos distintos si una semana preferís un único menú para todos.
 
 ## Probar en local con WAMP
 
