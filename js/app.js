@@ -843,6 +843,11 @@ document.addEventListener("submit", async (e) => {
 });
 
 // ---------- Arranque ----------
+// Sombra bajo la barra superior solo cuando el contenido pasa por debajo
+const onScroll = () => document.body.classList.toggle("scrolled", window.scrollY > 4);
+window.addEventListener("scroll", onScroll, { passive: true });
+onScroll();
+
 window.addEventListener("hashchange", () => {
   const r = route();
   if (r.name === "unirse" && r.arg) {
