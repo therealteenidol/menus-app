@@ -17,6 +17,7 @@ El agente que compra en dia.es llegará en una fase posterior; ya se pueden deja
 | La app (HTML + CSS + JavaScript, sin compilar nada) | GitHub Pages, en `https://yeschef.teenidol.es` | Gratis |
 | Cuentas, base de datos y tiempo real | [Supabase](https://supabase.com) | Gratis (plan Free) |
 | Llamadas a la IA | Una *Edge Function* de Supabase (`supabase/functions/ai`) | Gratis en Supabase; Claude se paga aparte con tu API key (unos céntimos por menú) |
+| App Android con la compra en Dia | `android-app/` (Capacitor), compilada por GitHub Actions | Gratis |
 
 La **API key de Claude** y las **contraseñas de los supermercados** se guardan cifradas (AES-GCM) en tablas que el navegador no puede leer. Solo el servidor (la Edge Function y, más adelante, el agente de compra) las puede descifrar, así que una vez guardadas nunca vuelven al móvil de nadie, ni siquiera al del administrador. Cada familia solo puede ver sus propios datos gracias a las reglas de seguridad (RLS) de la base de datos.
 
@@ -28,6 +29,10 @@ supabase/migrations/0001_init.sql    tablas, seguridad y funciones de la base de
 supabase/migrations/0002_grants.sql  permisos de las tablas
 supabase/migrations/0003_supermarkets.sql  supermercados y sus contraseñas cifradas
 supabase/migrations/0004_menu_variants.sql platos distintos por miembro
+supabase/migrations/0005_buy_rules.sql     regla de compra de cada producto (marca blanca, parecido, saltar)
+js/dia.js, js/dia-run.js             asistente de compra en dia.es
+android-app/                         la app Android (carga la web y abre dia.es por dentro)
+tests/                               pruebas: node --test tests/*.test.mjs
 supabase/functions/ai/index.ts       función que habla con Claude
 ```
 
@@ -113,6 +118,26 @@ Cada comida del menú puede tener un plato común y, además, platos distintos p
 2. **Edge Functions → ai → Code**: sustituye el código por el nuevo [`supabase/functions/ai/index.ts`](supabase/functions/ai/index.ts) y pulsa **Deploy**.
 
 Al generar la semana hay una casilla para desactivar los platos distintos si una semana preferís un único menú para todos.
+
+## Compra en Dia con la app Android
+
+La app Android es la misma web de siempre, pero instalada, y además puede abrir **dia.es por dentro**. En la lista de la compra aparece **Llenar carrito de Dia**: se abre dia.es, entras con tu cuenta de Dia la primera vez (se queda guardada en el móvil) y Yes Chef busca cada producto pendiente y lo mete en tu carrito. Lo añadido pasa a «En el carro» con el producto elegido. **El pago lo haces tú**: Yes Chef nunca toca esa parte. Tu contraseña de Dia no sale del móvil.
+
+Cada producto de la lista tiene una regla (se cambia en **Editar**):
+
+- **Marca blanca (Dia) o parecido** (la de siempre): marca Dia si la hay; si no (fruta, verdura…), lo que mejor encaje.
+- **Lo más parecido, cualquier marca.**
+- **Solo si hay uno igual**: si Dia no tiene algo que encaje de verdad, no se compra.
+
+Evita productos transformados que no has pedido (tomate frito o troceado cuando pides tomates, arroz con leche cuando pides arroz) y calcula cuántas unidades hacen falta según la cantidad (2 l de leche son 2 bricks, no un pack de 6).
+
+**Puesta en marcha:**
+
+1. **SQL Editor → New query**: pega [`supabase/migrations/0005_buy_rules.sql`](supabase/migrations/0005_buy_rules.sql) y pulsa **Run**.
+2. En GitHub, **Settings → Secrets and variables → Actions**, crea `ANDROID_KEYSTORE_BASE64` (la clave de firma en base64) y `ANDROID_KEYSTORE_PASSWORD`. Guarda una copia de la clave: sin ella no se puede actualizar la app ya instalada.
+3. Cada cambio en `android-app/` que llega a `main` compila la app y la deja en la release **android**. Descárgala en el móvil desde [yeschef.apk](https://github.com/therealteenidol/menus-app/releases/download/android/yeschef.apk) (o desde la propia lista de la compra) y ábrela; Android pedirá permitir instalar apps de esa fuente.
+
+Los cambios de la web (incluida la forma de elegir productos) llegan a la app sin reinstalar nada; solo hace falta una versión nueva del APK si cambia `android-app/`.
 
 ## Probar en local con WAMP
 

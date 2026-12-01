@@ -15,7 +15,7 @@ export function normalize(s) {
   return String(s || "")
     .toLowerCase()
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9ñ ]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -42,13 +42,25 @@ const TRANSFORM = new Set([
   "crema", "sopa", "pure", "caldo", "vaso", "desnatado", "desnatada", "semidesnatado", "semidesnatada",
   "lactosa", "azucarado", "edulcorado", "escama", "loncha", "polvo", "seco", "seca", "deshidratado",
   "spray", "light", "zero", "chocolate", "nata", "relleno", "rellena", "aliño", "set",
+  "troceado", "troceada", "picado", "picada", "laminado", "laminada", "caramelizado", "caramelizada",
+  "prefrito", "prefrita", "rebozado", "rebozada", "marinado", "marinada", "ahumado", "ahumada",
+  "adobado", "adobada", "tostado", "tostada", "molido", "molida", "corte", "snack", "yogur", "petit",
+].map(stem));
+
+// Palabras de envase o formato que no dicen qué es el producto
+const PACKAGING = new Set([
+  "bandeja", "malla", "pack", "granel", "aprox", "formato", "familiar", "unidad", "unidade", "bolsa",
+  "botella", "brick", "lata", "tarro", "caja", "envase", "pieza", "kg", "ml", "cl", "gr",
 ].map(stem));
 
 // Lo bien que encaja un producto con una línea de la lista (más alto, mejor; 1 = encaja del todo).
-export function matchScore(itemName, productName) {
+export function matchScore(itemName, productName, brand = "") {
   const want = tokens(itemName);
   if (!want.length) return 0;
-  const haveList = tokens(productName);
+  const wantSet0 = new Set(want);
+  // Fuera la marca ("Dia Vegecampo") y el envase, salvo que sean justo lo que pedimos
+  const drop = new Set([...tokens(brand), ...PACKAGING].filter((w) => !wantSet0.has(w)));
+  const haveList = tokens(productName).filter((w) => !drop.has(w));
   const have = new Set(haveList);
   const hits = want.filter((w) => have.has(w)).length / want.length;
   // El producto tiene que "ser" lo que pedimos: "Arroz con leche" no es leche.
@@ -74,14 +86,15 @@ export function productSize(displayName) {
   return [p[0] * (m[1] ? parseInt(m[1], 10) : 1), p[1]];
 }
 
-// Unidades a comprar para cubrir la cantidad de la lista ("750 g", "2 l", "3").
+// Unidades a comprar para cubrir la cantidad de la lista ("750 g", "2 l", "3"). Si falta poco (900 g por 1 kg), vale.
 export function unitsNeeded(quantity, displayName, max = 10) {
   const q = String(quantity || "").split("+")[0].trim();
   const need = q ? parseQty(q) : null;
   if (!need) return 1;
   const size = productSize(displayName);
-  if (!size || size[1] !== need[1]) return need[1] === "ud" ? Math.min(Math.max(1, Math.ceil(need[0])), max) : 1;
-  return Math.min(Math.max(1, Math.ceil(need[0] / size[0] - 0.05)), max);
+  if (!size) return need[1] === "ud" ? Math.min(Math.max(1, Math.ceil(need[0])), max) : 1;
+  if (size[1] !== need[1]) return 1; // "3 cebollas" y la malla es de 1 kg: una malla
+  return Math.min(Math.max(1, Math.ceil(need[0] / size[0] - 0.15)), max);
 }
 
 const STRONG = 0.99; // todas las palabras de la lista, sin transformaciones
@@ -101,13 +114,14 @@ function waste(line, p) {
 // Devuelve {action: "add"|"skip", product?, units?, reason}
 export function choose(line, items, rule = "marca_blanca") {
   const scored = (items || [])
-    .map((p, rank) => ({ p, rank, score: matchScore(line.name, p.display_name), waste: 0 }))
+    .map((p, rank) => ({ p, rank, score: matchScore(line.name, p.display_name, p.brand), waste: 0 }))
     .filter((x) => (x.p.units_in_stock ?? 1) > 0 && x.score >= WEAK);
   if (!scored.length) return { action: "skip", reason: "No hay nada parecido en Dia" };
   for (const x of scored) x.waste = waste(line, x.p);
 
-  // Mejor encaje primero; a igualdad, lo que menos sobra; luego el orden de Dia.
-  const best = (a, b) => b.score - a.score || Math.min(a.waste, 3) - Math.min(b.waste, 3) || a.rank - b.rank;
+  // Mejor encaje primero; a igualdad, que no sobre mucho (más del doble); luego el orden de Dia.
+  const bucket = (w) => (w <= 0.25 ? 0 : w <= 1.5 ? 1 : 2);
+  const best = (a, b) => b.score - a.score || bucket(a.waste) - bucket(b.waste) || a.rank - b.rank;
   const strong = scored.filter((x) => x.score >= STRONG).sort(best);
   const all = [...scored].sort(best);
 

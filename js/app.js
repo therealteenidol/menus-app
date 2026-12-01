@@ -1,6 +1,7 @@
 // Yes Chef: app (sin compilación, JavaScript moderno del navegador)
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm";
 import { aggregateIngredients } from "./shopping.js";
+import { isAndroidApp, shopInDia, APK_URL } from "./dia-run.js";
 
 const SECTIONS = [
   "Frutas y verduras", "Carne", "Pescado", "Lácteos y huevos", "Panadería",
@@ -14,6 +15,12 @@ const MODELS = {
   "claude-sonnet-5-5": "Claude Sonnet 5.5 (más barato)",
   "claude-haiku-5-5": "Claude Haiku 5.5 (el más barato y rápido)",
 };
+const BUY_RULES = {
+  marca_blanca: "Marca blanca (Dia) o parecido",
+  similar: "Lo más parecido, cualquier marca",
+  saltar: "Solo si hay uno igual; si no, saltar",
+};
+const BUY_RULE_SHORT = { similar: "cualquier marca", saltar: "solo si hay uno igual" };
 const KINDS = {
   like: { label: "Le gusta" },
   dislike: { label: "No le gusta" },
@@ -352,7 +359,8 @@ function shopView() {
   const done = S.shop.filter((i) => i.checked);
   const item = (i) => `<li class="shop-item ${i.checked ? "done" : ""}">
       <label class="check"><input type="checkbox" data-act="toggle" data-id="${i.id}" ${i.checked ? "checked" : ""}>
-        <span class="name">${esc(i.name)}</span>${i.quantity ? `<span class="qty">${esc(i.quantity)}</span>` : ""}</label>
+        <span class="name">${esc(i.name)}${BUY_RULE_SHORT[i.buy_rule] && !i.checked ? `<small class="sub">${BUY_RULE_SHORT[i.buy_rule]}</small>` : ""}${
+          i.checked && i.market_note ? `<small class="sub">${esc(i.market_note)}</small>` : ""}</span>${i.quantity ? `<span class="qty">${esc(i.quantity)}</span>` : ""}</label>
       <button class="btn link small" data-act="shop-edit" data-id="${i.id}">Editar</button>
     </li>`;
   let groups = "";
@@ -367,9 +375,58 @@ function shopView() {
       <select id="s-sec" name="section">${SECTIONS.map((s) => `<option>${s}</option>`).join("")}</select>
       <button class="btn primary">Añadir</button>
     </form>
+    ${pending.length ? diaCard() : ""}
     ${!S.shop.length ? `<p class="empty-state">La lista está vacía. Añade cosas arriba o pásalas desde el <a href="#/menu">menú</a>.</p>` : ""}
     ${groups}
     ${done.length ? `<section class="shop-sec"><h3>En el carro (${done.length}) <button class="btn link small" data-act="clear-done">Borrar comprados</button></h3><ul>${done.map(item).join("")}</ul></section>` : ""}`;
+}
+
+function mainMarket() {
+  return S.markets.find((m) => m.is_main) || S.markets[0] || null;
+}
+
+function diaCard() {
+  const m = mainMarket();
+  if (m && !/(^|\.)dia\.es$/i.test(new URL(m.url).hostname)) return "";
+  if (isAndroidApp()) {
+    return `<div class="dia-card"><div><strong>Compra en Dia</strong>
+      <p class="muted small">Mete los ${S.shop.filter((i) => !i.checked).length} productos pendientes en tu carrito de dia.es. El pago lo haces tú.</p></div>
+      <button class="btn primary" data-act="dia-shop">Llenar carrito de Dia</button></div>`;
+  }
+  return `<div class="dia-card"><div><strong>Compra en Dia</strong>
+    <p class="muted small">Con la app de Android, Yes Chef mete la lista en tu carrito de dia.es y tú solo pagas.</p></div>
+    <a class="btn" href="${APK_URL}">Descargar app Android</a></div>`;
+}
+
+async function diaShop() {
+  const pending = S.shop.filter((i) => !i.checked);
+  if (!pending.length) return toast("No hay nada pendiente en la lista");
+  const lines = pending.map((i) => ({ id: i.id, name: i.name, quantity: i.quantity, rule: i.buy_rule || "marca_blanca" }));
+  const res = await shopInDia(lines);
+  if (res?.type !== "done") {
+    if (res?.type === "error") toast(`Dia: ${res.message}`, 6000);
+    return;
+  }
+  const added = res.results.filter((r) => r.action === "add");
+  const skipped = res.results.filter((r) => r.action !== "add");
+  const hasNote = pending.some((i) => "market_note" in i);
+  for (const r of added) {
+    const note = r.product ? `Dia: ${r.product.name}${r.units > 1 ? ` ×${r.units}` : ""}` : "";
+    const upd = hasNote ? { checked: true, market_note: note.slice(0, 200) } : { checked: true };
+    const { error } = await sb.from("shopping_items").update(upd).eq("id", r.id);
+    if (error) console.warn("marcar comprado:", error.message);
+  }
+  await loadShop();
+  render();
+  const li = (r) => `<li><strong>${esc(r.name)}</strong><br><span class="muted small">${
+    r.product ? `${esc(r.product.name)}${r.units > 1 ? ` ×${r.units}` : ""} · ${esc(r.reason || "")}` : esc(r.reason || "")}</span></li>`;
+  openModal(`<div class="stack">
+    <h2>Carrito de Dia</h2>
+    <p>${added.length} añadidos${res.total != null ? `, el carrito suma ${String(res.total).replace(".", ",")} €` : ""}. Lo añadido ha pasado a «En el carro».</p>
+    ${skipped.length ? `<h3>Sin añadir (${skipped.length})</h3><ul class="dia-results">${skipped.map(li).join("")}</ul>` : ""}
+    ${added.length ? `<h3>Añadidos</h3><ul class="dia-results">${added.map(li).join("")}</ul>` : ""}
+    <div class="row"><button class="btn primary" data-act="close">Vale</button></div>
+  </div>`);
 }
 
 function shopEditModal(id) {
@@ -380,6 +437,8 @@ function shopEditModal(id) {
     <label>Producto<input name="name" value="${esc(i.name)}" required maxlength="150"></label>
     <label>Cantidad<input name="quantity" value="${esc(i.quantity)}" maxlength="80"></label>
     <label>Sección<select name="section">${SECTIONS.map((s) => `<option ${s === i.section ? "selected" : ""}>${s}</option>`).join("")}</select></label>
+    ${"buy_rule" in i ? `<label>Al comprar en el súper<select name="buy_rule">${Object.entries(BUY_RULES)
+      .map(([k, l]) => `<option value="${k}" ${k === i.buy_rule ? "selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
     <div class="row"><button class="btn primary">Guardar</button>
       <button type="button" class="btn danger" data-act="shop-delete" data-id="${id}">Borrar</button>
       <button type="button" class="btn link" data-act="close">Cancelar</button></div>
@@ -642,6 +701,7 @@ document.addEventListener("click", async (e) => {
       case "ingredients": return await runIngredients();
       case "to-shop": return await menuToShop();
       case "shop-edit": return shopEditModal(id);
+      case "dia-shop": return await diaShop();
       case "market-new": return marketModal(null);
       case "market-edit": return marketModal(el.dataset.id);
       case "market-delete":
@@ -836,6 +896,7 @@ document.addEventListener("submit", async (e) => {
       case "shop-edit":
         check(await sb.from("shopping_items").update({
           name: v("name").slice(0, 150), quantity: v("quantity").slice(0, 80), section: v("section"),
+          ...(form.elements.buy_rule ? { buy_rule: v("buy_rule") } : {}),
         }).eq("id", Number(form.dataset.id)));
         closeModal();
         await loadShop();

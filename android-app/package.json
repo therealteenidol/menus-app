@@ -1,0 +1,15 @@
+{
+  "name": "yeschef-android",
+  "private": true,
+  "description": "Yes Chef como app Android: carga yeschef.teenidol.es y añade la compra en Dia.",
+  "scripts": {
+    "sync": "cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.3.7",
+    "@capacitor/core": "8.3.7"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.3.7"
+  }
+}

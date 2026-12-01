@@ -1,4 +1,4 @@
-// node --test tests/  (datos reales de dia.es, 2026-12-01)
+// node --test tests/*.test.mjs  (datos reales de dia.es, 2026-12-01)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { choose, productSize, unitsNeeded, matchScore } from "../js/dia.js";
@@ -91,4 +91,44 @@ test("saltar: si no hay uno igual, se salta", () => {
 test("sin stock no cuenta", () => {
   const r = choose({ name: "Leche entera", quantity: "1 l" }, [P("Leche entera Dia Láctea 1 L", "608", true, 0), P("Leche entera Asturiana 1 L", "16065")]);
   assert.equal(r.product.sku_id, "16065");
+});
+
+// ---------- Con búsquedas reales de Dia ----------
+import fs from "node:fs";
+const FX = JSON.parse(fs.readFileSync(new URL("./fixtures/dia-search.json", import.meta.url)));
+const items = (q) => FX[q].map(([display_name, brand, dia, sku_id, units_in_stock]) => ({ display_name, brand, dia_brand: !!dia, sku_id, units_in_stock }));
+const pick = (name, quantity, rule = "marca_blanca") => choose({ name, quantity }, items(name), rule);
+
+test("real: tomates frescos, no fritos ni triturados", () => {
+  const r = pick("Tomates", "1 kg");
+  assert.doesNotMatch(r.product.display_name, /frito|triturado|rallado/i);
+});
+test("real: cebolla de malla, no troceada ni en polvo; 3 cebollas = 1 malla", () => {
+  const r = pick("Cebolla", "3");
+  assert.match(r.product.display_name, /^Cebolla malla/);
+  assert.equal(r.units, 1);
+});
+test("real: arroz marca Dia de verdad, no arroz de marisco ni con leche", () => {
+  const r = pick("Arroz", "500 g");
+  assert.equal(r.product.sku_id, "151");
+});
+test("real: patatas frescas, no congeladas ni fritas", () => {
+  const r = pick("Patatas", "2 kg");
+  assert.doesNotMatch(r.product.display_name, /corte|fritas|prefritas|cocidas/i);
+});
+test("real: plátanos, no yogur de plátano", () => {
+  assert.match(pick("Plátanos", "1 kg").product.display_name, /^Plátano/);
+});
+test("real: pan de molde marca Dia", () => {
+  const r = pick("Pan de molde", "");
+  assert.ok(r.product.dia_brand);
+  assert.match(r.product.display_name, /^Pan de molde/);
+});
+test("real: pechuga de pollo 600 g", () => {
+  const r = pick("Pechuga de pollo", "600 g");
+  assert.match(r.product.display_name, /^Pechugas? (de pollo|enteras)/);
+  assert.doesNotMatch(r.product.display_name, /Alacena/); // eso es fiambre
+});
+test("real: atún en aceite marca Dia", () => {
+  assert.ok(pick("Atún en aceite", "").product.dia_brand);
 });

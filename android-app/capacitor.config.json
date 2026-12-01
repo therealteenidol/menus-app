@@ -1,0 +1,12 @@
+{
+  "appId": "es.teenidol.yeschef",
+  "appName": "Yes Chef",
+  "webDir": "www",
+  "server": {
+    "url": "https://yeschef.teenidol.es",
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#1F6E55"
+  }
+}
