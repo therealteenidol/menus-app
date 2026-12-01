@@ -50,16 +50,20 @@ jobs:
         run: npx cap sync android
 
       - name: Clave de firma
+        id: key
         env:
           KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -z "$KS" ]; then
-            echo "::error::Faltan los secretos ANDROID_KEYSTORE_BASE64 y ANDROID_KEYSTORE_PASSWORD"
-            exit 1
+            echo "::warning::Faltan los secretos ANDROID_KEYSTORE_BASE64 y ANDROID_KEYSTORE_PASSWORD: solo se comprueba que compila (APK de depuración, no se publica)"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/yeschef.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           fi
-          echo "$KS" | base64 -d > "$RUNNER_TEMP/yeschef.jks"
 
-      - name: Compilar APK
+      - name: Compilar APK firmado
+        if: steps.key.outputs.signed == 'true'
         working-directory: android-app/android
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/yeschef.jks
@@ -71,6 +75,16 @@ jobs:
           ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/yeschef.apk"
 
+      - name: Compilar APK de prueba (sin clave)
+        if: steps.key.outputs.signed != 'true'
+        working-directory: android-app/android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/yeschef.apk"
+
       - name: Guardar como artefacto
         uses: actions/upload-artifact@v4
         with:
@@ -78,7 +92,7 @@ jobs:
           path: ${{ runner.temp }}/yeschef.apk
 
       - name: Publicar en la release "android"
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && steps.key.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
