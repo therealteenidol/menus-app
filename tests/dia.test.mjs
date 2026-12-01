@@ -148,3 +148,31 @@ test("búsquedas de respaldo", () => {
   assert.deepEqual(fallbackQueries("Tofu"), []);
   assert.deepEqual(fallbackQueries("Pan de molde"), ["Pan de", "Pan"]);
 });
+
+// Mercadona: resultados reales ya normalizados por el adaptador (own_brand = Hacendado…)
+const MX = JSON.parse(fs.readFileSync(new URL("./fixtures/mercadona-search.json", import.meta.url)));
+const mpick = (q, qty, rule = "marca_blanca") =>
+  choose({ name: q, quantity: qty }, MX[q].map(([display_name, brand, own, sku_id, stock]) =>
+    ({ display_name, brand, own_brand: !!own, sku_id, units_in_stock: stock })), rule);
+
+test("mercadona: tomates frescos, no triturado ni frito Hacendado", () => {
+  assert.doesNotMatch(mpick("Tomates", "1 kg").product.display_name, /triturado|frito|rallado/i);
+});
+test("mercadona: cebollas frescas, no troceada ni caramelizada", () => {
+  assert.match(mpick("Cebolla", "3").product.display_name, /^Cebollas \d/);
+});
+test("mercadona: arroz y leche Hacendado", () => {
+  assert.equal(mpick("Arroz", "500 g").product.sku_id, "5044");
+  assert.match(mpick("Leche entera", "2 l").product.display_name, /^Leche entera Hacendado/);
+});
+test("mercadona: patatas en malla, no 9 patatas sueltas ni fritas", () => {
+  const r = mpick("Patatas", "2 kg");
+  assert.doesNotMatch(r.product.display_name, /fritas|prefritas|cocidas|^Patata 0/i);
+  assert.ok(r.units <= 4);
+});
+test("mercadona: pechuga de pollo, no de pavo ni empanada", () => {
+  assert.doesNotMatch(mpick("Pechuga de pollo", "600 g").product.display_name, /pavo|empanad|marinad/i);
+});
+test("mercadona: queso manchego curado", () => {
+  assert.equal(mpick("Queso manchego curado", "250 g", "saltar").product.sku_id, "50589");
+});

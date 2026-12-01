@@ -39,4 +39,80 @@ function diaAdapter() {
   };
 }
 
-export const ADAPTERS = { dia: diaAdapter };
+// Mercadona (tienda.mercadona.es). Busca con su buscador propio (tornillos.mercadona.es) y guarda
+// el carrito con su API (/api/customers/<id>/cart/), con el token que deja su web en localStorage.
+function mercadonaAdapter() {
+  const user = () => {
+    try { return JSON.parse(localStorage.getItem("MO-user") || "null"); } catch { return null; }
+  };
+  const warehouse = () => {
+    const c = document.cookie.split("; ").find((x) => x.startsWith("__mo_da="));
+    try { return JSON.parse(decodeURIComponent(c.slice(7))).warehouse || "vlc1"; } catch { return "vlc1"; }
+  };
+  const api = async (path, opts = {}) => {
+    const u = user();
+    const r = await fetch(`/api${path}`, {
+      ...opts,
+      headers: { "content-type": "application/json", ...(u?.token ? { authorization: `Bearer ${u.token}` } : {}), ...opts.headers },
+    });
+    if (!r.ok) throw new Error(`Mercadona respondió ${r.status}`);
+    return r.status === 204 ? null : r.json();
+  };
+  let cart = null;
+  const loadCart = async () => (cart = await api(`/customers/${user().uuid}/cart/`));
+  const inCart = (id) => cart?.lines?.find((l) => String(l.product?.id ?? l.product_id) === String(id))?.quantity || 0;
+  const unitPrice = (p) => Number(p?.price_instructions?.unit_price) || null;
+  return {
+    name: "Mercadona",
+    hosts: ["mercadona.es"],
+    cartPath: "/",
+    async loggedIn() {
+      if (!user()?.token || !user()?.uuid) return false;
+      try { await loadCart(); return true; } catch { return false; }
+    },
+    async search(q) {
+      const r = await fetch("https://tornillos.mercadona.es/search", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ query: q, wh: warehouse(), lang: "es" }),
+      });
+      if (!r.ok) throw new Error(`Mercadona respondió ${r.status} al buscar`);
+      const j = await r.json();
+      return (j.hits || []).map((h) => {
+        const pi = h.price_instructions || {};
+        // El tamaño va en el nombre para calcular unidades: "Cebollas 1 kg", "Leche entera 6 ud"
+        const size = pi.unit_size ? ` ${pi.unit_size} ${pi.size_format || ""}` : "";
+        return {
+          sku_id: String(h.id),
+          display_name: `${h.display_name}${size}`.trim(),
+          brand: h.brand || "",
+          own_brand: /hacendado|deliplus|bosque verde|compy/i.test(h.brand || ""),
+          units_in_stock: h.published === false || h.unavailable_from ? 0 : 1,
+          units_in_cart: inCart(h.id),
+          prices: { price: Number(pi.unit_price) || null, price_per_unit: Number(pi.reference_price) || Number(pi.unit_price) || null },
+          image: h.thumbnail || null,
+        };
+      });
+    },
+    async add(sku, quantity) {
+      await loadCart(); // siempre la última versión, por si se ha cambiado desde otro sitio
+      const lines = (cart.lines || []).map((l) => ({
+        quantity: l.quantity, product_id: l.product?.id ?? l.product_id, ...(l.version && { version: l.version }), sources: l.sources || [],
+      }));
+      const mine = lines.find((l) => String(l.product_id) === String(sku));
+      if (mine) mine.quantity += quantity;
+      else lines.unshift({ quantity, product_id: sku, sources: [] });
+      cart = await api(`/customers/${user().uuid}/cart/`, {
+        method: "PUT",
+        body: JSON.stringify({ id: cart.id, ...(cart.version && { version: cart.version }), lines }),
+      });
+    },
+    async total() {
+      await loadCart();
+      const sum = (cart.lines || []).reduce((t, l) => t + (unitPrice(l.product) || 0) * (l.quantity || 0), 0);
+      return Math.round(sum * 100) / 100;
+    },
+  };
+}
+
+export const ADAPTERS = { dia: diaAdapter, mercadona: mercadonaAdapter };

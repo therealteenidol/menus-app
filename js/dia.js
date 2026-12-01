@@ -114,14 +114,18 @@ function waste(line, p) {
 // Devuelve {action: "add"|"skip", product?, units?, reason}
 export function choose(line, items, rule = "marca_blanca") {
   const scored = (items || [])
-    .map((p, rank) => ({ p, rank, score: matchScore(line.name, p.display_name, p.brand), waste: 0 }))
+    .map((p, rank) => ({ p, rank, score: matchScore(line.name, p.display_name, p.brand), waste: 0, units: 1 }))
     .filter((x) => (x.p.units_in_stock ?? 1) > 0 && x.score >= WEAK);
   if (!scored.length) return { action: "skip", reason: "No hay uno que encaje" };
-  for (const x of scored) x.waste = waste(line, x.p);
+  for (const x of scored) {
+    x.waste = waste(line, x.p);
+    x.units = unitsNeeded(line.quantity, x.p.display_name);
+  }
 
   // Mejor encaje primero; a igualdad, que no sobre mucho (más del doble); luego el orden de Dia.
-  const bucket = (w) => (w <= 0.25 ? 0 : w <= 1.5 ? 1 : 2);
-  const best = (a, b) => b.score - a.score || bucket(a.waste) - bucket(b.waste) || a.rank - b.rank;
+  // Muchas unidades sueltas (9 patatas de 240 g) cuentan como sobrar bastante: mejor una malla.
+  const bucket = (x) => (x.units > 4 ? 2 : x.waste <= 0.25 ? 0 : x.waste <= 1.5 ? 1 : 2);
+  const best = (a, b) => b.score - a.score || bucket(a) - bucket(b) || a.rank - b.rank;
   const strong = scored.filter((x) => x.score >= STRONG).sort(best);
   const all = [...scored].sort(best);
 
