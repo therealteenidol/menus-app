@@ -45,6 +45,7 @@ const S = {
   user: null, profile: null, family: null, members: [],
   week: mondayOf(new Date()), menu: [], shop: [], prefs: [], markets: [],
   aiBusy: "", channel: null,
+  ai: null, // { fam, hint, trial: { used, limit, until } | null } (IA de prueba si no hay key propia)
 };
 
 // ---------- Utilidades ----------
@@ -104,7 +105,32 @@ async function callAI(body) {
     if (/Failed to send|fetch/i.test(msg)) msg = "No se pudo contactar con la función de IA. ¿Está desplegada en Supabase?";
     throw new Error(msg);
   }
+  if (data?.trial && S.ai?.trial) S.ai.trial.used = data.trial.used;
   return data;
+}
+
+// ¿Se puede usar la IA? Con key propia, o con la de prueba mientras queden usos
+const trialInfo = () => (!S.family?.api_key_hint && S.ai?.trial) || null;
+const aiReady = () => !!S.family?.api_key_hint || (!!trialInfo() && trialInfo().used < trialInfo().limit);
+
+function aiNotice() {
+  if (aiReady() && !trialInfo()) return "";
+  const t = trialInfo();
+  const addKey = isAdmin() ? `añade vuestra API key de Claude en <a href="#/familia">Familia</a>` : "el administrador de la familia tiene que añadir la API key de Claude";
+  if (!t) return `<div class="notice">Para generar menús con IA, ${addKey}.</div>`;
+  if (t.used >= t.limit) return `<div class="notice">Habéis gastado los ${t.limit} usos de IA de prueba de este mes. Para seguir, ${addKey}.</div>`;
+  return `<div class="notice">Estáis usando la IA de prueba: lleváis ${t.used} de ${t.limit} usos este mes${t.until ? ` (la prueba dura hasta el ${new Date(t.until + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "long" })})` : ""}.</div>`;
+}
+
+async function loadAiStatus() {
+  const fam = S.family?.id, hint = S.family?.api_key_hint || null;
+  if (!fam || (S.ai && S.ai.fam === fam && S.ai.hint === hint)) return;
+  try {
+    const r = await callAI({ action: "ai_status" });
+    S.ai = { fam, hint, trial: r?.trial || null };
+  } catch {
+    S.ai = { fam, hint, trial: null }; // función sin actualizar: solo key propia
+  }
 }
 
 // ---------- Modal ----------
@@ -209,7 +235,7 @@ function noFamilyView() {
 function menuView() {
   const meals = familyMeals();
   const missing = S.menu.filter((i) => i.dish && i.ingredients === null).length;
-  const hasKey = !!S.family.api_key_hint;
+  const hasKey = aiReady();
   const today = ymd(new Date());
   let days = "";
   for (let d = 0; d < 7; d++) {
@@ -238,7 +264,7 @@ function menuView() {
       <button class="btn small nav-week" data-act="week" data-delta="7" aria-label="Semana siguiente">Siguiente</button>
     </header>
     ${S.aiBusy ? `<div class="notice busy"><span class="spinner"></span>${esc(S.aiBusy)}</div>` : ""}
-    ${!hasKey ? `<div class="notice">Para generar menús con IA, ${isAdmin() ? `añade la API key de Claude en <a href="#/familia">Familia</a>` : "el administrador de la familia tiene que añadir la API key de Claude"}.</div>` : ""}
+    ${aiNotice()}
     <div class="actions">
       <button class="btn primary" data-act="generate" ${!hasKey || S.aiBusy ? "disabled" : ""}>${S.menu.length ? "Regenerar semana" : "Generar semana con IA"}</button>
       ${missing && hasKey ? `<button class="btn" data-act="ingredients" ${S.aiBusy ? "disabled" : ""}>Calcular ingredientes (${missing})</button>` : ""}
@@ -251,7 +277,7 @@ function dishModal(day, meal, addVariant = false) {
   const items = slotItems(day, meal);
   const it = items.find((i) => !isVariant(i));
   const vars = items.filter(isVariant);
-  const hasKey = !!S.family.api_key_hint;
+  const hasKey = aiReady();
   const covered = new Set(vars.flatMap(own));
   const free = S.members.filter((m) => !covered.has(m.id));
   const canSplit = S.members.length > 1;
@@ -338,7 +364,7 @@ async function runIngredients() {
 async function menuToShop() {
   const items = S.menu.filter((i) => i.dish);
   if (items.some((i) => i.ingredients === null)) {
-    if (!S.family.api_key_hint) throw new Error("Hay platos sin ingredientes y no hay API key para calcularlos.");
+    if (!aiReady()) throw new Error("Hay platos sin ingredientes y no hay API key (ni usos de prueba) para calcularlos.");
     await runIngredients();
   }
   const all = S.menu.flatMap((i) => i.ingredients || []);
@@ -531,6 +557,7 @@ function familyView() {
       <label>API key de Claude ${f.api_key_hint ? `<span class="muted small">(guardada: ${esc(f.api_key_hint)})</span>` : ""}
         <input id="f-key" name="api_key" type="password" autocomplete="off" placeholder="${f.api_key_hint ? "Escribe una nueva para cambiarla" : "sk-ant-…"}"></label>
       <p class="muted small">Se guarda cifrada y nunca vuelve al navegador. Consíguela en console.anthropic.com, en el apartado API Keys.</p>
+      ${trialInfo() ? `<p class="muted small">Mientras no pongáis una, se usa la IA de prueba: ${trialInfo().used} de ${trialInfo().limit} usos este mes.</p>` : ""}
       <div class="row"><button class="btn">Guardar key</button>${f.api_key_hint ? `<button type="button" class="btn link danger" data-act="del-key">Borrar key</button>` : ""}</div>
     </form>
     <form data-form="settings" class="stack">
@@ -541,7 +568,7 @@ function familyView() {
         ${MEALS.map((m) => `<label class="inline"><input type="checkbox" name="meals" value="${m}" ${familyMeals().includes(m) ? "checked" : ""}> ${MEAL_LABEL[m]}</label>`).join("")}
       </fieldset>
       <button class="btn">Guardar ajustes</button>
-    </form>` : `<p class="muted">${f.api_key_hint ? "API key configurada" : "Falta la API key: pídesela al administrador."} · Modelo: ${esc(MODELS[f.ai_model] || f.ai_model)}</p>`}
+    </form>` : `<p class="muted">${f.api_key_hint ? "API key configurada" : trialInfo() ? `IA de prueba: ${trialInfo().used} de ${trialInfo().limit} usos este mes` : "Falta la API key: pídesela al administrador."} · Modelo: ${esc(MODELS[f.ai_model] || f.ai_model)}</p>`}
   </article>
   ${marketsCard()}
   <article class="card">
@@ -612,6 +639,7 @@ async function loadFamily() {
   }
   S.family = check(await sb.from("families").select("*").eq("id", S.profile.family_id).maybeSingle());
   S.members = check(await sb.from("profiles").select("id, name, notes, role").eq("family_id", S.profile.family_id).order("created_at"));
+  await loadAiStatus();
 }
 async function loadMenu() {
   S.menu = check(await sb.from("menu_items").select("*").eq("family_id", S.family.id).eq("week_start", S.week));
@@ -787,7 +815,7 @@ document.addEventListener("click", async (e) => {
         unsubscribe();
         return await refreshAll();
       case "del-key":
-        if (!confirm("¿Borrar la API key? No se podrán generar menús hasta añadir otra.")) return;
+        if (!confirm("¿Borrar la API key? Si la app tiene IA de prueba se usará esa, con límite de usos; si no, no se podrán generar menús hasta añadir otra.")) return;
         await callAI({ action: "save_api_key", api_key: "" });
         return await refreshAll();
     }
@@ -891,7 +919,7 @@ document.addEventListener("submit", async (e) => {
         closeModal();
         await loadMenu();
         render();
-        if (dish && S.family.api_key_hint && S.menu.some((i) => i.dish && i.ingredients === null)) await runIngredients();
+        if (dish && aiReady() && S.menu.some((i) => i.dish && i.ingredients === null)) await runIngredients();
         break;
       }
       case "regen":
