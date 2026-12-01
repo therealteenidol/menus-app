@@ -53,7 +53,7 @@
 }
 
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; background: var(--bg); }
+html { -webkit-text-size-adjust: 100%; background: var(--bg); overflow-x: clip; }
 body {
   margin: 0;
   min-height: 100vh;
@@ -62,14 +62,36 @@ body {
   font: 400 16px/1.5 var(--font);
   letter-spacing: .01em;
   -webkit-tap-highlight-color: transparent;
+  overflow-x: clip;
 }
 body.modal-open { overflow: hidden; }
 a { color: var(--primary); font-weight: 500; }
 h1, h2, h3, h4 { margin: 0 0 .4em; line-height: 1.25; font-weight: 500; }
 /* Tipografía M3: headline / title / label */
-h1 { font: 400 2rem/1.2 var(--font-brand); letter-spacing: .01em; }
-h2 { font-size: 1.375rem; font-weight: 400; }       /* Title large */
-h3 { font-size: 1rem; letter-spacing: .01em; }       /* Title medium */
+h1 {
+  font: 400 2rem/1.2 var(--font-brand); letter-spacing: .04em; text-transform: uppercase;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, .18);
+}
+/* Títulos de sección: fuente de marca + subrayado tonal en forma de píldora */
+h2 {
+  font: 400 1.5rem/1.2 var(--font-brand); letter-spacing: .02em; color: var(--primary);
+}
+h2::after {
+  content: ""; display: block; width: 40px; height: 6px; margin-top: 8px;
+  border-radius: var(--shape-full);
+  background: linear-gradient(90deg, var(--primary) 0 60%, var(--primary-container) 60%);
+}
+h2 small { font-family: var(--font); letter-spacing: .01em; }
+/* Subtítulos: etiqueta M3 en mayúsculas con marca a la izquierda */
+h3 {
+  display: flex; align-items: center; gap: 8px;
+  font-size: .8125rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--primary);
+}
+h3::before {
+  content: ""; flex: none; width: 4px; height: 1.1em; border-radius: var(--shape-full);
+  background: var(--primary);
+}
 h4 { font-size: .875rem; letter-spacing: .01em; }    /* Title small */
 p { margin: .4em 0; }
 code { background: var(--secondary-container); color: var(--on-secondary-container); padding: 0 .35em; border-radius: var(--shape-xs); }
@@ -100,6 +122,8 @@ code { background: var(--secondary-container); color: var(--on-secondary-contain
 }
 .tagline { color: var(--on-bg-muted); font-size: 1rem; margin: 0 auto 24px; max-width: 32ch; }
 .hello { color: var(--on-bg); margin-top: 8px; }
+.hello::after { margin: 10px auto 0; background: linear-gradient(90deg, var(--on-bg) 0 60%, var(--primary-container) 60%); }
+.center-card h2:not(.hello)::after { margin-left: auto; margin-right: auto; }
 .on-bg, .on-bg a { color: var(--on-bg); }
 .center-card > .small { color: var(--on-bg-muted); margin-top: 20px; }
 .center-card > .small a { color: var(--on-bg); }
@@ -123,12 +147,23 @@ code { background: var(--secondary-container); color: var(--on-secondary-contain
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 16px 0 12px;
+  padding: calc(16px + env(safe-area-inset-top)) 0 14px;
   position: sticky;
   top: 0;
   background: var(--bg);
-  z-index: 5;
+  z-index: 15;
+  /* La barra ocupa todo el ancho de la pantalla (no solo el de la columna), así las
+     tarjetas y sus sombras no asoman por los lados al pasar por debajo. */
+  margin-inline: calc(50% - 50vw);
+  padding-inline: calc(50vw - 50%);
 }
+/* Sombra suave bajo la barra, solo cuando hay contenido pasando por debajo */
+.bar::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 10px;
+  background: linear-gradient(rgba(0, 0, 0, .18), rgba(0, 0, 0, 0));
+  pointer-events: none; opacity: 0; transition: opacity .2s;
+}
+body.scrolled .bar::after { opacity: 1; }
 .bar-title { flex: 1; text-align: center; min-width: 0; }
 .bar-title h1 { margin: 0; color: var(--on-bg); }
 .bar-title .muted { color: var(--on-bg-muted); font-size: .875rem; display: block; margin-top: 2px; }
@@ -238,10 +273,16 @@ details summary { cursor: pointer; color: var(--primary); font-weight: 500; padd
   box-shadow: var(--elev-1);
 }
 .day h3 {
-  display: flex; align-items: baseline; gap: 8px;
-  font-size: 1.375rem; font-weight: 400; padding: 0 12px; margin-bottom: 4px;
+  display: flex; align-items: center; gap: 10px;
+  font: 400 1.625rem/1.2 var(--font-brand); letter-spacing: .02em; text-transform: none;
+  color: var(--primary); padding: 0 12px; margin-bottom: 6px;
 }
-.day h3 small { color: var(--on-surface-variant); font-size: .875rem; font-weight: 400; }
+.day h3::before { display: none; }
+.day h3 small {
+  font: 500 .75rem/1 var(--font); letter-spacing: .06em; text-transform: uppercase;
+  color: var(--on-secondary-container); background: var(--secondary-container);
+  padding: 6px 10px; border-radius: var(--shape-full);
+}
 .day h3 .badge { margin-left: auto; align-self: center; }
 .day.today { box-shadow: var(--elev-2), inset 0 0 0 2px var(--primary); }
 .meal {
@@ -284,9 +325,12 @@ ul.ing li { padding: 2px 0; }
   .add-row select, .add-row .btn { grid-column: auto; grid-row: auto; }
 }
 .shop-sec h3 {
-  font-size: .875rem; font-weight: 500; letter-spacing: .02em; color: var(--on-bg-muted);
-  margin: 20px 4px 8px; display: flex; align-items: center; justify-content: space-between;
+  font: 400 1.25rem/1.2 var(--font-brand); letter-spacing: .03em; text-transform: none; color: var(--on-bg);
+  margin: 24px 4px 10px; display: flex; align-items: center; gap: 12px;
 }
+.shop-sec h3::before { display: none; }
+.shop-sec h3::after { content: ""; flex: 1; height: 2px; border-radius: 1px; background: rgba(255, 255, 255, .28); order: 1; }
+.shop-sec h3 .btn { order: 2; font-family: var(--font); }
 .shop-sec h3 .btn.link { color: var(--on-bg); }
 .shop-sec h3 .btn.link:hover { background: rgba(255, 255, 255, .12); }
 .shop-sec ul {
@@ -305,7 +349,8 @@ ul.ing li { padding: 2px 0; }
 .member h2 small { font-size: .875rem; font-weight: 400; }
 .member > p.muted { margin-top: 0; }
 .pref-group { margin-top: 16px; }
-.pref-group h4 { color: var(--on-surface-variant); }
+.pref-group h4 { color: var(--on-surface-variant); letter-spacing: .06em; text-transform: uppercase; font-size: .75rem; }
+.member h2 small { color: var(--on-surface-variant); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .chip {
   font: 500 .875rem/1.2 var(--font);
@@ -385,7 +430,7 @@ ul.ing li { padding: 2px 0; }
   content: ""; display: block; width: 32px; height: 4px; border-radius: 2px;
   background: var(--outline); opacity: .4; margin: 4px auto 20px;
 }
-.sheet h2 { font-size: 1.5rem; }
+.sheet h2 { font-size: 1.625rem; }
 .sheet .card { background: var(--surface-container); box-shadow: none; border-radius: var(--shape-l); }
 @keyframes sheet-in { from { transform: translateY(40px); opacity: 0; } }
 @media (min-width: 600px) {
