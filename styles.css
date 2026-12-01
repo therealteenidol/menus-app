@@ -369,6 +369,17 @@ a.btn { text-decoration: none; }
 .btn.bm { cursor: grab; }
 .dia-popup { max-width: 520px; }
 .dia-popup .card { margin-top: 16px; }
+.alts { display: grid; gap: 6px; margin-top: 8px; }
+.alt {
+  display: flex; flex-direction: row; align-items: center; gap: 10px; padding: 6px 10px;
+  border: 1px solid var(--outline-variant); border-radius: var(--shape-m); cursor: pointer;
+  font-weight: 400; color: var(--on-surface);
+}
+.alt:has(input:checked) { border-color: var(--primary); background: var(--secondary-container); }
+.alt img, .alt .alt-img { width: 44px; height: 44px; object-fit: contain; border-radius: 6px; background: #fff; flex: none; }
+.alt input { width: auto; height: auto; flex: none; margin: 0; }
+.alt.none .alt-name { padding: 4px 0; }
+.alt-name { flex: 1; display: flex; flex-direction: column; font-size: .9375rem; line-height: 1.3; }
 .dia-results { list-style: none; padding: 0; margin: 0 0 8px; }
 .dia-results li { padding: 8px 0; border-top: 1px solid var(--surface-high); }
 

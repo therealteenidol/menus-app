@@ -1,7 +1,7 @@
 // Yes Chef: app (sin compilación, JavaScript moderno del navegador)
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm";
 import { aggregateIngredients } from "./shopping.js";
-import { isAndroidApp, shopInDia, APK_URL, applyResults, linesFrom, resultsHtml, bookmarkletHref } from "./dia-run.js";
+import { isAndroidApp, shopInDia, APK_URL, applyResults, linesFrom, resultsHtml, bookmarkletHref, pickedAlternatives } from "./dia-run.js";
 
 const SECTIONS = [
   "Frutas y verduras", "Carne", "Pescado", "Lácteos y huevos", "Panadería",
@@ -416,10 +416,11 @@ function bookmarkletModal() {
   </div>`);
 }
 
-async function diaShop() {
+// Sin "lines": toda la lista pendiente. Con "lines": alternativas elegidas en el resumen.
+async function diaShop(lines = null) {
   const pending = S.shop.filter((i) => !i.checked);
   if (!pending.length) return toast("No hay nada pendiente en la lista");
-  const res = await shopInDia(linesFrom(pending));
+  const res = await shopInDia(lines || linesFrom(pending));
   if (res?.type !== "done") {
     if (res?.type === "error") toast(`Dia: ${res.message}`, 6000);
     return;
@@ -427,6 +428,7 @@ async function diaShop() {
   await applyResults(sb, pending, res.results);
   await loadShop();
   render();
+  S.diaRes = res;
   openModal(`<div class="stack">
     <h2>Carrito de Dia</h2>
     ${resultsHtml(res, esc)}
@@ -708,6 +710,12 @@ document.addEventListener("click", async (e) => {
       case "shop-edit": return shopEditModal(id);
       case "dia-shop": return await diaShop();
       case "dia-bookmarklet": return bookmarkletModal();
+      case "dia-alts": {
+        const lines = pickedAlternatives($modal, S.diaRes);
+        if (!lines.length) return toast("Elige alguna alternativa");
+        closeModal();
+        return await diaShop(lines);
+      }
       case "market-new": return marketModal(null);
       case "market-edit": return marketModal(el.dataset.id);
       case "market-delete":

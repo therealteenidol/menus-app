@@ -130,6 +130,8 @@ Cada producto de la lista tiene una regla (se cambia en **Editar**):
 - **Lo más parecido, cualquier marca.**
 - **Solo si hay uno igual**: si Dia no tiene algo que encaje de verdad, no se compra.
 
+Lo que no se ha podido añadir sale al final con hasta 4 alternativas de Dia (con foto y precio): eliges la que quieras y pulsas **Añadir alternativas**.
+
 Evita productos transformados que no has pedido (tomate frito o troceado cuando pides tomates, arroz con leche cuando pides arroz) y calcula cuántas unidades hacen falta según la cantidad (2 l de leche son 2 bricks, no un pack de 6).
 
 **Puesta en marcha:**

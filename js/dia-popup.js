@@ -1,7 +1,7 @@
 // Ventanita de Yes Chef que abre el botón de la barra de marcadores desde dia.es.
 // Lee la lista con la sesión de Yes Chef, se la pasa a dia.es y marca lo que se ha comprado.
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm";
-import { applyResults, linesFrom, resultsHtml } from "./dia-run.js";
+import { applyResults, linesFrom, resultsHtml, pickedAlternatives } from "./dia-run.js";
 
 const $app = document.getElementById("app");
 const cfg = window.MENUS_CONFIG || {};
@@ -61,11 +61,20 @@ window.addEventListener("message", async (e) => {
     showReady();
     $app.querySelector(".card").insertAdjacentHTML("afterbegin", `<p class="notice">Dia: ${esc(o.message)}</p>`);
   } else if (o.type === "done") {
+    busy = false;
     await applyResults(sb, pending, o.results);
     card(`<h2>Carrito de Dia</h2>${resultsHtml(o, esc)}
       <div class="row"><button class="btn primary" id="cart">Ver el carrito en Dia</button>
         <button class="btn link" id="close">Cerrar</button></div>`);
     document.getElementById("cart").onclick = () => { toDia({ type: "open-cart" }); window.opener?.focus(); };
+    const alts = $app.querySelector('[data-act="dia-alts"]');
+    if (alts) alts.onclick = () => {
+      const lines = pickedAlternatives($app, o);
+      if (!lines.length) return alert("Elige alguna alternativa");
+      busy = true;
+      card(`<h2>Compra en Dia</h2><p id="prog">Añadiendo alternativas…</p>`);
+      toDia({ type: "lines", lines });
+    };
     document.getElementById("close").onclick = () => window.close();
   }
 });
