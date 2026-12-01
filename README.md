@@ -8,7 +8,7 @@
 - **Lista de la compra**: se crea desde el menú, sumando ingredientes repetidos y agrupada por secciones del súper. Todos pueden añadir, marcar y borrar.
 - **Supermercados**: en *Familia → Supermercados* el administrador guarda la web de cada súper (Dia, Mercadona…), el usuario y la contraseña, y marca cuál es el principal. Los usará el agente de compra.
 
-El agente que compra en dia.es llegará en una fase posterior; ya se pueden dejar guardados los supermercados con su usuario y contraseña.
+Al añadir un supermercado se elige de una lista ya preparada (Dia, Mercadona, Carrefour, Alcampo, Eroski, Consum, El Corte Inglés, Ahorramas) o se pone una web propia. El asistente que llena el carrito funciona en **Dia, Mercadona y Carrefour** (ver abajo); para el resto se abre su web y la compra se hace a mano.
 
 ## Cómo está hecha
 
@@ -30,7 +30,8 @@ supabase/migrations/0002_grants.sql  permisos de las tablas
 supabase/migrations/0003_supermarkets.sql  supermercados y sus contraseñas cifradas
 supabase/migrations/0004_menu_variants.sql platos distintos por miembro
 supabase/migrations/0005_buy_rules.sql     regla de compra de cada producto (marca blanca, parecido, saltar)
-js/dia.js, js/dia-run.js             asistente de compra en dia.es
+js/dia.js, js/dia-run.js             asistente de compra (elige productos y llena el carrito)
+js/markets.js, js/adapters.js        supermercados preparados y lo propio de cada uno (Dia, Mercadona, Carrefour)
 dia.html, js/dia-popup.js, js/dia-bookmarklet.js  botón de la barra de marcadores (ordenador)
 android-app/                         la app Android (carga la web y abre dia.es por dentro)
 tests/                               pruebas: node --test tests/*.test.mjs
@@ -120,7 +121,9 @@ Cada comida del menú puede tener un plato común y, además, platos distintos p
 
 Al generar la semana hay una casilla para desactivar los platos distintos si una semana preferís un único menú para todos.
 
-## Compra en Dia con la app Android
+## Compra en el súper con la app Android
+
+Lo que sigue vale igual para **Mercadona y Carrefour**: se usa el supermercado principal de la familia. En Carrefour el carrito se llena sin entrar en la cuenta y Carrefour la pide al abrir el carrito; en Mercadona hay que entrar antes.
 
 La app Android es la misma web de siempre, pero instalada, y además puede abrir **dia.es por dentro**. En la lista de la compra aparece **Llenar carrito de Dia**: se abre dia.es, entras con tu cuenta de Dia la primera vez (se queda guardada en el móvil) y Yes Chef busca cada producto pendiente y lo mete en tu carrito. Lo añadido pasa a «En el carro» con el producto elegido. **El pago lo haces tú**: Yes Chef nunca toca esa parte. Tu contraseña de Dia no sale del móvil.
 
