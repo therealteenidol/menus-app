@@ -3,9 +3,10 @@
 //
 // Acciones (POST JSON { action, ... }):
 //   save_api_key   { api_key }                 (solo admin) guarda la key cifrada ("" para borrarla)
-//   generate_week  { week_start, instructions } genera los platos de la semana
+//   generate_week  { week_start, instructions, variants } genera los platos de la semana
+//                                               (variants: permite platos distintos por miembro)
 //   ingredients    { week_start }               calcula ingredientes de hasta 6 platos pendientes
-//   regenerate     { item_id, hint }            cambia un plato por otro (con ingredientes)
+//   regenerate     { item_id, hint }            cambia un plato (común o de un miembro) por otro
 //   save_supermarket   { id?, name, url, username, password?, clear_password?, is_main }
 //                                               (solo admin) crea o edita un supermercado; la contraseña
 //                                               se guarda cifrada y nunca se devuelve
@@ -32,7 +33,7 @@ const SYSTEM =
   "Eres un planificador de menús familiares en España. Propones platos caseros, realistas, variados y " +
   "equilibrados, con ingredientes fáciles de encontrar en un supermercado español (por ejemplo Dia). " +
   "Las alergias e intolerancias son obligatorias: nunca incluyas un ingrediente al que alguien sea alérgico. " +
-  "Evita lo que no gusta a algún miembro y prioriza lo que gusta a varios. " +
+  "Ten en cuenta lo que gusta y lo que no gusta a cada miembro. " +
   "Escribe los nombres de los platos en español, cortos y claros.";
 
 class UserError extends Error {
@@ -47,7 +48,9 @@ type Family = {
 type Ingredient = { name: string; quantity: string; section: string };
 type MenuItem = {
   id: number; day: number; meal: string; dish: string; notes: string; ingredients: Ingredient[] | null;
+  members: string[] | null;
 };
+type Member = { id: string; name: string; notes: string; label: string };
 
 // ---------- Cifrado de la API key (AES-GCM) ----------
 
@@ -140,12 +143,22 @@ async function familyContext(db: SupabaseClient, family: Family) {
   if (error) throw error;
   const { data: prefs, error: e2 } = await db.from("preferences").select("user_id, kind, item").order("item");
   if (e2) throw e2;
-  const lines = ["Miembros de la familia:"];
+  // Nombres únicos para que Claude pueda decir para quién es cada plato
+  const list: Member[] = [];
+  const used = new Set<string>();
   for (const m of members ?? []) {
+    const base = String(m.name || "Sin nombre").trim().slice(0, 60);
+    let label = base, n = 2;
+    while (used.has(label.toLowerCase())) label = `${base} (${n++})`;
+    used.add(label.toLowerCase());
+    list.push({ id: m.id, name: m.name, notes: m.notes, label });
+  }
+  const lines = ["Miembros de la familia:"];
+  for (const m of list) {
     const mine = (k: string) => (prefs ?? []).filter((p) => p.user_id === m.id && p.kind === k).map((p) => p.item);
     const like = mine("like"), dislike = mine("dislike"), allergy = mine("allergy");
     lines.push(
-      `- ${m.name}${m.notes ? ` (${m.notes})` : ""}: le gusta: ${like.join(", ") || "—"}; ` +
+      `- ${m.label}${m.notes ? ` (${m.notes})` : ""}: le gusta: ${like.join(", ") || "—"}; ` +
         `NO le gusta: ${dislike.join(", ") || "—"}; ALERGIAS/INTOLERANCIAS: ${allergy.join(", ") || "ninguna"}`,
     );
   }
@@ -153,7 +166,23 @@ async function familyContext(db: SupabaseClient, family: Family) {
   lines.push("", `Raciones por comida: ${servings}`);
   const tips = (family.tips ?? "").split("\n").map((t) => t.trim()).filter(Boolean);
   if (tips.length) lines.push("", "Indicaciones permanentes de la familia:", ...tips.map((t) => `- ${t}`));
-  return { text: lines.join("\n"), servings };
+  return { text: lines.join("\n"), servings, members: list };
+}
+
+// Raciones de un plato: los platos propios, una por persona; el común, el resto.
+function dishServings(item: MenuItem, week: MenuItem[], total: number, memberIds: Set<string>): number {
+  const own = (item.members ?? []).filter((id) => memberIds.has(id));
+  if ((item.members ?? []).length) return own.length;
+  const covered = new Set<string>();
+  for (const w of week) {
+    if (w.day !== item.day || w.meal !== item.meal || !(w.members ?? []).length || !w.dish) continue;
+    for (const id of w.members!) if (memberIds.has(id)) covered.add(id);
+  }
+  return Math.max(0, total - covered.size);
+}
+
+function namesOf(ids: string[] | null, members: Member[]): string {
+  return (ids ?? []).map((id) => members.find((m) => m.id === id)?.label).filter(Boolean).join(", ");
 }
 
 const ingredientSchema = {
@@ -206,6 +235,7 @@ async function generateWeek(db: SupabaseClient, family: Family, apiKey: string, 
   const recentDishes = [...new Set((recent ?? []).map((r) => r.dish))];
 
   const ctx = await familyContext(db, family);
+  const variants = body.variants !== false && ctx.members.length > 1;
   let prompt = ctx.text + "\n\n";
   if (recentDishes.length) {
     prompt += "Platos de las últimas semanas (evita repetirlos salvo que se pida):\n- " + recentDishes.join("\n- ") + "\n\n";
@@ -215,7 +245,35 @@ async function generateWeek(db: SupabaseClient, family: Family, apiKey: string, 
     `Planifica el menú de lunes (day 0) a domingo (day 6) con estas comidas cada día: ${meals.join(", ")}. ` +
     'Cumple las indicaciones de frecuencia (por ejemplo "pescado 2 veces" significa exactamente dos platos de pescado en la semana). ' +
     'En "notes" pon una nota muy breve (acompañamiento, o "aprovecha sobras del martes"), o deja cadena vacía.';
+  if (variants) {
+    prompt +=
+      "\n\nCada comida tiene un plato común (\"dish\") y, si hace falta, platos distintos para algunos miembros (\"variants\"). " +
+      "El plato común lo come todo el que no aparezca en una variante. Reglas:\n" +
+      "- Siempre que los gustos encajen, un solo plato común para todos (variants vacío). Es lo normal.\n" +
+      "- Si el plato choca con una alergia, con algo que no le gusta a alguien o con sus notas (p. ej. vegetariana), " +
+      "dale a esa persona una variante: mejor una versión del mismo plato (sin ese ingrediente, otra proteína…) que un plato totalmente distinto.\n" +
+      "- Que nadie coma siempre lo que eligen los demás: reparte a lo largo de la semana los platos favoritos de cada miembro, " +
+      "y si a alguien le encanta algo que a otros no, puede tener su variante.\n" +
+      "- Las variantes son trabajo extra en la cocina: úsalas solo cuando aporten, normalmente no más de una por comida.\n" +
+      "- Nunca pongas a la misma persona en dos variantes de la misma comida.";
+  } else {
+    prompt += "\nUn solo plato por comida para toda la familia: evita lo que no gusta a algún miembro y prioriza lo que gusta a varios.";
+  }
 
+  const variantSchema = {
+    type: "array",
+    description: "Platos distintos para algunos miembros; vacío si todos comen el plato común",
+    items: {
+      type: "object",
+      properties: {
+        for: { type: "array", items: { type: "string", enum: ctx.members.map((m) => m.label) } },
+        dish: { type: "string" },
+        notes: { type: "string" },
+      },
+      required: ["for", "dish", "notes"],
+      additionalProperties: false,
+    },
+  };
   const schema = {
     type: "object",
     properties: {
@@ -231,10 +289,11 @@ async function generateWeek(db: SupabaseClient, family: Family, apiKey: string, 
                 type: "object",
                 properties: {
                   meal: { type: "string", enum: meals },
-                  dish: { type: "string" },
+                  dish: { type: "string", description: "Plato común" },
                   notes: { type: "string" },
+                  ...(variants ? { variants: variantSchema } : {}),
                 },
-                required: ["meal", "dish", "notes"],
+                required: variants ? ["meal", "dish", "notes", "variants"] : ["meal", "dish", "notes"],
                 additionalProperties: false,
               },
             },
@@ -247,7 +306,11 @@ async function generateWeek(db: SupabaseClient, family: Family, apiKey: string, 
     required: ["days"],
     additionalProperties: false,
   };
-  type WeekOut = { days: { day: number; meals: { meal: string; dish: string; notes: string }[] }[] };
+  type VariantOut = { for: string[]; dish: string; notes: string };
+  type WeekOut = {
+    days: { day: number; meals: { meal: string; dish: string; notes: string; variants?: VariantOut[] }[] }[];
+  };
+  const idByLabel = new Map(ctx.members.map((m) => [m.label, m.id]));
   const out = await claudeJson<WeekOut>(apiKey, family, prompt, schema, "medium", 16000);
 
   const rows: Record<string, unknown>[] = [];
@@ -258,10 +321,27 @@ async function generateWeek(db: SupabaseClient, family: Family, apiKey: string, 
       const key = `${d.day}-${m.meal}`;
       if (!meals.includes(m.meal) || seen.has(key)) continue;
       seen.add(key);
-      rows.push({
-        family_id: family.id, week_start: week, day: d.day, meal: m.meal,
-        dish: String(m.dish ?? "").slice(0, 200), notes: String(m.notes ?? "").slice(0, 500), ingredients: null,
-      });
+      const taken = new Set<string>();
+      const extra: Record<string, unknown>[] = [];
+      for (const v of m.variants ?? []) {
+        const ids = [...new Set((v.for ?? []).map((l) => idByLabel.get(l)).filter((id): id is string => !!id))]
+          .filter((id) => !taken.has(id));
+        const dish = String(v.dish ?? "").trim().slice(0, 200);
+        if (!ids.length || !dish || dish === m.dish) continue;
+        ids.forEach((id) => taken.add(id));
+        extra.push({
+          family_id: family.id, week_start: week, day: d.day, meal: m.meal, members: ids,
+          dish, notes: String(v.notes ?? "").slice(0, 500), ingredients: null,
+        });
+      }
+      // Si las variantes cubren a todos, el plato común sobra
+      if (taken.size < ctx.members.length || !extra.length) {
+        rows.push({
+          family_id: family.id, week_start: week, day: d.day, meal: m.meal, members: [],
+          dish: String(m.dish ?? "").slice(0, 200), notes: String(m.notes ?? "").slice(0, 500), ingredients: null,
+        });
+      }
+      rows.push(...extra);
     }
   }
   if (!rows.length) throw new UserError("Claude no devolvió ningún plato. Inténtalo de nuevo.", 502);
@@ -274,19 +354,34 @@ async function generateWeek(db: SupabaseClient, family: Family, apiKey: string, 
 
 async function fillIngredients(db: SupabaseClient, family: Family, apiKey: string, body: Record<string, unknown>) {
   const week = mondayOf(body.week_start);
-  const { data: pending, error } = await db
-    .from("menu_items").select("id, dish, notes")
-    .eq("family_id", family.id).eq("week_start", week).is("ingredients", null).neq("dish", "")
-    .order("day").order("id").limit(6);
+  const { data: weekRows, error } = await db
+    .from("menu_items").select("id, day, meal, dish, notes, ingredients, members")
+    .eq("family_id", family.id).eq("week_start", week).order("day").order("id");
   if (error) throw error;
-  if (!pending?.length) return { ok: true, remaining: 0 };
-
+  const all = (weekRows ?? []) as MenuItem[];
   const ctx = await familyContext(db, family);
+  const memberIds = new Set(ctx.members.map((m) => m.id));
+  const withServings = all
+    .filter((p) => p.dish && p.ingredients === null)
+    .map((p) => ({ ...p, servings: dishServings(p, all, ctx.servings, memberIds) }));
+
+  // Platos que no come nadie (p. ej. todos tienen su plato propio): sin ingredientes
+  for (const p of withServings.filter((p) => p.servings === 0)) {
+    const up = await db.from("menu_items").update({ ingredients: [] }).eq("id", p.id).is("ingredients", null);
+    if (up.error) throw up.error;
+  }
+  const pending = withServings.filter((p) => p.servings > 0).slice(0, 6);
+  if (!pending.length) return { ok: true, remaining: 0 };
+
   const prompt =
     ctx.text + "\n\n" +
-    `Calcula la lista de ingredientes para comprar de cada plato, para ${ctx.servings} raciones. ` +
+    "Calcula la lista de ingredientes para comprar de cada plato, para las raciones que se indican en cada uno " +
+    "(algunos platos son solo para algún miembro). " +
     "No incluyas agua, sal ni aceite de oliva salvo cantidades grandes. Usa cantidades de compra realistas.\n\nPlatos:\n" +
-    pending.map((p) => `- id ${p.id}: ${p.dish}${p.notes ? ` (${p.notes})` : ""}`).join("\n");
+    pending.map((p) => {
+      const who = (p.members ?? []).length ? `, solo para ${namesOf(p.members, ctx.members)}` : "";
+      return `- id ${p.id} (${p.servings} ${p.servings === 1 ? "ración" : "raciones"}${who}): ${p.dish}${p.notes ? ` (${p.notes})` : ""}`;
+    }).join("\n");
   const schema = {
     type: "object",
     properties: {
@@ -323,20 +418,37 @@ async function regenerate(db: SupabaseClient, family: Family, apiKey: string, bo
   const { data: item, error } = await db.from("menu_items").select("*").eq("id", Number(body.item_id)).maybeSingle();
   if (error) throw error;
   if (!item) throw new UserError("Plato no encontrado", 404);
-  const { data: week } = await db
-    .from("menu_items").select("id, day, meal, dish").eq("family_id", family.id).eq("week_start", item.week_start);
+  const { data: weekData } = await db
+    .from("menu_items").select("id, day, meal, dish, notes, ingredients, members")
+    .eq("family_id", family.id).eq("week_start", item.week_start);
+  const week = (weekData ?? []) as MenuItem[];
   const hint = String(body.hint ?? "").trim().slice(0, 500);
   const ctx = await familyContext(db, family);
+  const memberIds = new Set(ctx.members.map((m) => m.id));
   let prompt = ctx.text + "\n\nMenú actual de la semana:\n";
-  for (const w of (week ?? []) as MenuItem[]) {
+  for (const w of week) {
     if (w.id === item.id || !w.dish) continue;
-    prompt += `- ${DAY_NAMES[w.day]} ${w.meal}: ${w.dish}\n`;
+    const who = (w.members ?? []).length ? ` (solo ${namesOf(w.members, ctx.members)})` : "";
+    prompt += `- ${DAY_NAMES[w.day]} ${w.meal}: ${w.dish}${who}\n`;
+  }
+  const own = (item.members ?? []).length > 0;
+  const others = week.filter((w) => w.day === item.day && w.meal === item.meal && w.id !== item.id && w.dish);
+  const covered = others.flatMap((w) => w.members ?? []);
+  let forWhom = "";
+  if (own) {
+    const common = others.find((w) => !(w.members ?? []).length);
+    forWhom = ` SOLO para ${namesOf(item.members, ctx.members)} (piensa en sus gustos y alergias` +
+      (common ? `; los demás comen "${common.dish}", puede ser una versión de ese plato` : "") + ")";
+  } else if (covered.length) {
+    const rest = ctx.members.filter((m) => !covered.includes(m.id)).map((m) => m.label).join(", ");
+    forWhom = ` para ${rest || "el resto"} (los demás tienen ya su plato propio)`;
   }
   prompt +=
-    `\nPropón un plato NUEVO para el ${DAY_NAMES[item.day]} (${item.meal})` +
+    `\nPropón un plato NUEVO para el ${DAY_NAMES[item.day]} (${item.meal})${forWhom}` +
     (item.dish ? ` que sustituya a "${item.dish}"` : "") + " y no repita lo que ya hay en la semana.";
   if (hint) prompt += `\nPetición concreta: ${hint}`;
-  prompt += `\nIncluye los ingredientes a comprar para ${ctx.servings} raciones (sin agua ni sal). En notes, una nota muy breve o cadena vacía.`;
+  const servings = Math.max(1, dishServings(item as MenuItem, week, ctx.servings, memberIds));
+  prompt += `\nIncluye los ingredientes a comprar para ${servings} ${servings === 1 ? "ración" : "raciones"} (sin agua ni sal). En notes, una nota muy breve o cadena vacía.`;
   const schema = {
     type: "object",
     properties: { dish: { type: "string" }, notes: { type: "string" }, ingredients: ingredientSchema },
