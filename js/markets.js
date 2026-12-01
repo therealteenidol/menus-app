@@ -2,8 +2,8 @@
 // en js/adapters.js). Los demás se pueden guardar igual, pero la compra se hace a mano.
 export const MARKETS = [
   { key: "dia", name: "Dia", url: "https://www.dia.es", hosts: ["dia.es"], assistant: true },
-  { key: "mercadona", name: "Mercadona", url: "https://tienda.mercadona.es", hosts: ["mercadona.es"] },
-  { key: "carrefour", name: "Carrefour", url: "https://www.carrefour.es/supermercado", hosts: ["carrefour.es"] },
+  { key: "mercadona", name: "Mercadona", url: "https://tienda.mercadona.es", hosts: ["mercadona.es"], assistant: true },
+  { key: "carrefour", name: "Carrefour", url: "https://www.carrefour.es/supermercado", hosts: ["carrefour.es"], assistant: true },
   { key: "alcampo", name: "Alcampo", url: "https://www.compraonline.alcampo.es", hosts: ["alcampo.es"] },
   { key: "eroski", name: "Eroski", url: "https://supermercado.eroski.es", hosts: ["eroski.es"] },
   { key: "consum", name: "Consum", url: "https://tienda.consum.es", hosts: ["consum.es"] },

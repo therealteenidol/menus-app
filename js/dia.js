@@ -44,7 +44,7 @@ const TRANSFORM = new Set([
   "spray", "light", "zero", "chocolate", "nata", "relleno", "rellena", "aliño", "set",
   "troceado", "troceada", "picado", "picada", "laminado", "laminada", "caramelizado", "caramelizada",
   "prefrito", "prefrita", "rebozado", "rebozada", "marinado", "marinada", "ahumado", "ahumada",
-  "adobado", "adobada", "tostado", "tostada", "molido", "molida", "corte", "snack", "yogur", "petit",
+  "adobado", "adobada", "tostado", "tostada", "molido", "molida", "corte", "snack", "yogur", "petit", "microondas", "vapor", "tortilla",
 ].map(stem));
 
 // Palabras de envase o formato que no dicen qué es el producto
@@ -76,14 +76,16 @@ export function matchScore(itemName, productName, brand = "") {
 // Tamaño de un producto a partir de su nombre: "pack 6 x 1 L" -> [6000, "ml"].
 export function productSize(displayName) {
   const n = String(displayName || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  const m = n.match(/(?:(\d+) ?x ?)?(\d+(?:[.,]\d+)?) ?(kg|g|gr|l|ml|cl)\b/);
+  // "6 x 1 l", "pack de 2 unidades de 125 g", "pack de 6 briks de 200 ml"
+  const m = n.match(/(?:(\d+) ?x ?|(\d+) (?:unidades|uds?|briks|latas|botellas|bolsas|tarrinas|vasos) de )?(\d+(?:[.,]\d+)?) ?(kg|g|gr|l|ml|cl)\b/);
   if (!m) {
     const u = n.match(/(\d+) (?:ud|uds|unidades|piezas)\b/);
     return u ? [parseInt(u[1], 10), "ud"] : null;
   }
-  const p = parseQty(`${m[2].replace(",", ".")} ${m[3]}`);
+  const p = parseQty(`${m[3].replace(",", ".")} ${m[4]}`);
   if (!p) return null;
-  return [p[0] * (m[1] ? parseInt(m[1], 10) : 1), p[1]];
+  const k = m[1] || m[2];
+  return [p[0] * (k ? parseInt(k, 10) : 1), p[1]];
 }
 
 // Unidades a comprar para cubrir la cantidad de la lista ("750 g", "2 l", "3"). Si falta poco (900 g por 1 kg), vale.

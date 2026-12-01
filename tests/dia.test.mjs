@@ -176,3 +176,30 @@ test("mercadona: pechuga de pollo, no de pavo ni empanada", () => {
 test("mercadona: queso manchego curado", () => {
   assert.equal(mpick("Queso manchego curado", "250 g", "saltar").product.sku_id, "50589");
 });
+
+// Carrefour: resultados reales; marca blanca = Carrefour, El Mercado, Círculo de Calidad…
+const CX = JSON.parse(fs.readFileSync(new URL("./fixtures/carrefour-search.json", import.meta.url)));
+const cpick = (q, qty, rule = "marca_blanca") =>
+  choose({ name: q, quantity: qty }, CX[q].map(([display_name, brand, sku_id, stock]) =>
+    ({ display_name, brand: brand || "", own_brand: /carrefour|el mercado|circulo de calidad|de nuestra tierra/i.test(brand || ""), sku_id, units_in_stock: stock })), rule);
+
+test("carrefour: tomate, cebolla, leche y patatas frescos de marca Carrefour", () => {
+  assert.equal(cpick("Tomates", "1 kg").product.sku_id, "6464030000");
+  assert.equal(cpick("Cebolla", "3").product.sku_id, "2354570000");
+  assert.equal(cpick("Leche entera", "2 l").product.sku_id, "2313950000");
+  assert.doesNotMatch(cpick("Patatas", "2 kg").product.display_name, /microondas|baby|Cebolla/);
+});
+test("carrefour: arroz de paquete, no vasitos de microondas ni cocido", () => {
+  for (const rule of ["marca_blanca", "similar", "saltar"]) {
+    assert.doesNotMatch(cpick("Arroz", "500 g", rule).product.display_name, /microondas|cocido/, rule);
+  }
+});
+test("carrefour: sin marca blanca de pan de molde, coge Bimbo", () => {
+  const r = cpick("Pan de molde", "");
+  assert.match(r.product.display_name, /Bimbo/);
+  assert.match(r.reason, /No hay marca blanca/);
+});
+test("tamaño de packs: «pack de 2 unidades de 125 g» y «6 briks de 200 ml»", () => {
+  assert.deepEqual(productSize("Arroz pack de 2 unidades de 125 g."), [250, "g"]);
+  assert.deepEqual(productSize("Leche pack de 6 briks de 200 ml."), [1200, "ml"]);
+});

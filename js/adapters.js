@@ -115,4 +115,70 @@ function mercadonaAdapter() {
   };
 }
 
-export const ADAPTERS = { dia: diaAdapter, mercadona: mercadonaAdapter };
+
+// Carrefour (carrefour.es/supermercado). Busca con el buscador de su web (/search-api) y llena el
+// carrito de supermercado (s_cart) con /cloud-api/carts-api. El carrito funciona también sin
+// entrar en la cuenta; al entrar, Carrefour lo pasa a la cuenta.
+function carrefourAdapter() {
+  const store = () => {
+    const c = document.cookie.split("; ").find((x) => x.startsWith("salepoint="));
+    return (c && decodeURIComponent(c.slice(10)).split("|")[0]) || "005290";
+  };
+  const CART = "/cloud-api/carts-api/v1/carts/current";
+  const known = new Map(); // sku -> datos de la búsqueda (ean, product_id, precio) para añadir y sumar
+  const items = async () => {
+    const r = await fetch(CART, { credentials: "include" });
+    if (!r.ok) throw new Error(`Carrefour respondió ${r.status}`);
+    return (await r.json()).s_cart?.items || [];
+  };
+  let cart = [];
+  return {
+    name: "Carrefour",
+    hosts: ["carrefour.es"],
+    cartPath: "/MiCarrito", // pide entrar en la cuenta y luego enseña el carrito
+    async loggedIn() {
+      cart = await items();
+      return true;
+    },
+    async search(q) {
+      const p = new URLSearchParams({ query: q, lang: "es", session: "empathy", catalog: "food", store: store(), rows: "24", start: "0" });
+      const r = await fetch(`/search-api/query/v1/search?${p}`);
+      if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) throw new Error(`Carrefour respondió ${r.status} al buscar`);
+      const docs = (await r.json()).content?.docs || [];
+      return docs.map((d) => {
+        const sku = String(d.catalog_ref_id);
+        known.set(sku, { ean: d.ean13, product_id: d.product_id, price: Number(d.active_price) || null });
+        return {
+          sku_id: sku,
+          display_name: d.display_name,
+          brand: d.brand || "",
+          own_brand: /carrefour|el mercado|simpl|circulo de calidad|círculo de calidad|de nuestra tierra/i.test(d.brand || ""),
+          units_in_stock: d.stock ?? 1,
+          units_in_cart: cart.find((i) => String(i.sku_id) === sku)?.units || 0,
+          prices: { price: Number(d.active_price) || null, price_per_unit: null },
+          image: d.image_path || null,
+        };
+      });
+    },
+    async add(sku, quantity) {
+      const k = known.get(String(sku)) || {};
+      const p = new URLSearchParams({ quantity: String(quantity), site: "food", added_from: "search" });
+      if (k.ean) p.set("ean", k.ean);
+      if (k.product_id) p.set("product_id", k.product_id);
+      const r = await fetch(`${CART}/items/${encodeURIComponent(sku)}?${p}`, { method: "POST", credentials: "include" });
+      if (!r.ok) throw new Error(`Carrefour respondió ${r.status} al añadir`);
+    },
+    async total() {
+      cart = await items();
+      let sum = 0;
+      for (const i of cart) {
+        const price = known.get(String(i.sku_id))?.price;
+        if (price == null) return null; // algo que no hemos buscado: no sabemos su precio
+        sum += price * (i.units || 0);
+      }
+      return Math.round(sum * 100) / 100;
+    },
+  };
+}
+
+export const ADAPTERS = { dia: diaAdapter, mercadona: mercadonaAdapter, carrefour: carrefourAdapter };
