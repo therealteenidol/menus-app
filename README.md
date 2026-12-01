@@ -31,6 +31,7 @@ supabase/migrations/0003_supermarkets.sql  supermercados y sus contraseñas cifr
 supabase/migrations/0004_menu_variants.sql platos distintos por miembro
 supabase/migrations/0005_buy_rules.sql     regla de compra de cada producto (marca blanca, parecido, saltar)
 js/dia.js, js/dia-run.js             asistente de compra en dia.es
+dia.html, js/dia-popup.js, js/dia-bookmarklet.js  botón de la barra de marcadores (ordenador)
 android-app/                         la app Android (carga la web y abre dia.es por dentro)
 tests/                               pruebas: node --test tests/*.test.mjs
 supabase/functions/ai/index.ts       función que habla con Claude
@@ -138,6 +139,12 @@ Evita productos transformados que no has pedido (tomate frito o troceado cuando 
 3. Cada cambio en `android-app/` que llega a `main` compila la app y la deja en la release **android**. Descárgala en el móvil desde [yeschef.apk](https://github.com/therealteenidol/menus-app/releases/download/android/yeschef.apk) (o desde la propia lista de la compra) y ábrela; Android pedirá permitir instalar apps de esa fuente.
 
 Los cambios de la web (incluida la forma de elegir productos) llegan a la app sin reinstalar nada; solo hace falta una versión nueva del APK si cambia `android-app/`.
+
+## Compra en Dia desde el ordenador (botón de marcadores)
+
+En la lista de la compra, **Botón para el ordenador** explica cómo arrastrar el botón **Yes Chef → Dia** a la barra de marcadores (Chrome, Edge o Firefox). Luego, estando en www.dia.es con tu cuenta de Dia, pulsas el marcador: se abre una ventanita de Yes Chef con la lista pendiente y, al pulsar **Llenar carrito**, se meten los productos en tu carrito de Dia con las mismas reglas que en la app Android. Lo añadido pasa a «En el carro» y el pago lo haces tú.
+
+Cómo funciona por dentro: el marcador abre `dia.html` (la ventanita, que lee la lista con tu sesión de Yes Chef) y carga `js/dia-bookmarklet.js` dentro de dia.es. Se hablan con `postMessage`, comprobando el origen de cada mensaje: la lista solo se envía a dia.es y solo se acepta lo que viene de yeschef.teenidol.es. No hace falta instalar ninguna extensión ni guardar la contraseña de Dia. Tienes que haber entrado en Yes Chef en ese mismo navegador.
 
 ## Probar en local con WAMP
 

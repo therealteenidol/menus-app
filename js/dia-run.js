@@ -1,11 +1,16 @@
-// Compra en Dia desde la app Android: prepara el script que se ejecuta DENTRO de dia.es
-// (con la sesión del usuario) y habla con la parte nativa (plugin DiaShop).
+// Compra en Dia: el asistente se ejecuta DENTRO de dia.es, con la sesión del usuario.
+//  - App Android: se pega como script en la pantalla de Dia (plugin nativo DiaShop).
+//  - Ordenador: un botón de la barra de marcadores carga js/dia-bookmarklet.js en dia.es,
+//    que habla con la ventanita dia.html de Yes Chef (que es quien lee y marca la lista).
 
-// Se ejecuta en la página de dia.es. Recibe la lista y avisa a la app con report().
-async function diaRunner(LINES, choose) {
-  const report = (o) => {
+import { choose as chooseProduct } from "./dia.js";
+
+// Se ejecuta en la página de dia.es. Recibe la lista y va avisando con report().
+// En la app Android se pega como texto (por eso no usa nada de fuera salvo choose y report).
+async function diaRunner(LINES, choose, report) {
+  report = report || ((o) => {
     try { window.YesChefDia.postMessage(JSON.stringify(o)); } catch { console.log("[YesChef]", o); }
-  };
+  });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const api = async (path, opts) => {
     const r = await fetch(path, { credentials: "include", ...opts });
@@ -64,7 +69,49 @@ async function source(path) {
 
 export async function buildDiaScript(lines) {
   const libs = (await source("./shopping.js")) + "\n" + (await source("./dia.js"));
-  return `(function(){\n${libs}\n;(${diaRunner.toString()})(${JSON.stringify(lines)}, choose);\n})();`;
+  return `(function(){\n${libs}\n;(${diaRunner.toString()})(${JSON.stringify(lines)}, choose, null);\n})();`;
+}
+
+// Para el botón del ordenador: se ejecuta directamente en dia.es.
+export function runInDia(lines, report) {
+  return diaRunner(lines, chooseProduct, report);
+}
+
+// Pasa a «En el carro» lo que se metió en el carrito, con el producto elegido como nota.
+export async function applyResults(sb, pending, results) {
+  const hasNote = pending.some((i) => "market_note" in i);
+  for (const r of results.filter((x) => x.action === "add")) {
+    const note = r.product ? `Dia: ${r.product.name}${r.units > 1 ? ` ×${r.units}` : ""}` : "";
+    const upd = hasNote ? { checked: true, market_note: note.slice(0, 200) } : { checked: true };
+    const { error } = await sb.from("shopping_items").update(upd).eq("id", r.id);
+    if (error) console.warn("marcar comprado:", error.message);
+  }
+}
+
+export function linesFrom(pending) {
+  return pending.map((i) => ({ id: i.id, name: i.name, quantity: i.quantity, rule: i.buy_rule || "marca_blanca" }));
+}
+
+// HTML del resumen (lo usan la app y la ventanita del ordenador)
+export function resultsHtml(res, esc) {
+  const added = res.results.filter((r) => r.action === "add");
+  const skipped = res.results.filter((r) => r.action !== "add");
+  const li = (r) => `<li><strong>${esc(r.name)}</strong><br><span class="muted small">${
+    r.product ? `${esc(r.product.name)}${r.units > 1 ? ` ×${r.units}` : ""} · ${esc(r.reason || "")}` : esc(r.reason || "")}</span></li>`;
+  return `<p>${added.length} añadidos${res.total != null ? `, el carrito suma ${String(res.total).replace(".", ",")} €` : ""}. Lo añadido ha pasado a «En el carro».</p>
+    ${skipped.length ? `<h3>Sin añadir (${skipped.length})</h3><ul class="dia-results">${skipped.map(li).join("")}</ul>` : ""}
+    ${added.length ? `<h3>Añadidos</h3><ul class="dia-results">${added.map(li).join("")}</ul>` : ""}`;
+}
+
+export const SITE = "https://yeschef.teenidol.es";
+
+// Enlace para arrastrar a la barra de marcadores. Abre la ventanita de Yes Chef (tiene que ser
+// en el mismo clic, si no el navegador la bloquea) y carga el asistente dentro de dia.es.
+export function bookmarkletHref(site = SITE) {
+  const code = `(()=>{if(!/(^|\\.)dia\\.es$/.test(location.hostname)){alert('Abre www.dia.es, entra con tu cuenta y pulsa otra vez este botón.');return}`
+    + `window.__yeschefWin=window.open('${site}/dia.html','yeschef','popup,width=460,height=720');`
+    + `import('${site}/js/dia-bookmarklet.js?v='+Date.now()).catch(e=>alert('Yes Chef: '+e.message))})()`;
+  return "javascript:" + encodeURIComponent(code).replace(/%2C/g, ",").replace(/%3A/g, ":").replace(/%2F/g, "/");
 }
 
 export function isAndroidApp() {

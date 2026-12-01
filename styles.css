@@ -360,6 +360,15 @@ ul.ing li { padding: 2px 0; }
 }
 .dia-card p { margin: 4px 0 0; }
 .dia-card .muted { color: var(--on-primary-container); opacity: .8; }
+.dia-card > div:first-child { flex: 1 1 260px; }
+.dia-card .row { flex: 1 1 auto; }
+a.btn { text-decoration: none; }
+.steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 12px; }
+.steps kbd { font: 500 .8125rem var(--font); padding: 1px 6px; border-radius: 4px; background: var(--surface-high); }
+.bm-wrap { margin-top: 10px; }
+.btn.bm { cursor: grab; }
+.dia-popup { max-width: 520px; }
+.dia-popup .card { margin-top: 16px; }
 .dia-results { list-style: none; padding: 0; margin: 0 0 8px; }
 .dia-results li { padding: 8px 0; border-top: 1px solid var(--surface-high); }
 
