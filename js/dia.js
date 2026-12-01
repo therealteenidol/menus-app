@@ -1,7 +1,7 @@
 // Lógica del agente de compra para dia.es, sin dependencias del navegador.
-// Elige qué producto de Dia comprar para cada línea de la lista y cuántas unidades,
+// Elige qué producto del súper (Dia, de momento) comprar para cada línea de la lista y cuántas unidades,
 // según la regla de la línea:
-//   "marca_blanca": prefiere marca Dia; si no hay, el más parecido de otra marca.
+//   "marca_blanca": prefiere la marca del súper (own_brand); si no hay, el más parecido de otra marca.
 //   "similar":      el más parecido de cualquier marca, el más barato por kilo/litro.
 //   "saltar":       solo si hay uno que encaje de verdad; si no, se salta.
 
@@ -44,7 +44,7 @@ const TRANSFORM = new Set([
   "spray", "light", "zero", "chocolate", "nata", "relleno", "rellena", "aliño", "set",
   "troceado", "troceada", "picado", "picada", "laminado", "laminada", "caramelizado", "caramelizada",
   "prefrito", "prefrita", "rebozado", "rebozada", "marinado", "marinada", "ahumado", "ahumada",
-  "adobado", "adobada", "tostado", "tostada", "molido", "molida", "corte", "snack", "yogur", "petit",
+  "adobado", "adobada", "tostado", "tostada", "molido", "molida", "corte", "snack", "yogur", "petit", "microondas", "vapor", "tortilla",
 ].map(stem));
 
 // Palabras de envase o formato que no dicen qué es el producto
@@ -76,14 +76,16 @@ export function matchScore(itemName, productName, brand = "") {
 // Tamaño de un producto a partir de su nombre: "pack 6 x 1 L" -> [6000, "ml"].
 export function productSize(displayName) {
   const n = String(displayName || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  const m = n.match(/(?:(\d+) ?x ?)?(\d+(?:[.,]\d+)?) ?(kg|g|gr|l|ml|cl)\b/);
+  // "6 x 1 l", "pack de 2 unidades de 125 g", "pack de 6 briks de 200 ml"
+  const m = n.match(/(?:(\d+) ?x ?|(\d+) (?:unidades|uds?|briks|latas|botellas|bolsas|tarrinas|vasos) de )?(\d+(?:[.,]\d+)?) ?(kg|g|gr|l|ml|cl)\b/);
   if (!m) {
     const u = n.match(/(\d+) (?:ud|uds|unidades|piezas)\b/);
     return u ? [parseInt(u[1], 10), "ud"] : null;
   }
-  const p = parseQty(`${m[2].replace(",", ".")} ${m[3]}`);
+  const p = parseQty(`${m[3].replace(",", ".")} ${m[4]}`);
   if (!p) return null;
-  return [p[0] * (m[1] ? parseInt(m[1], 10) : 1), p[1]];
+  const k = m[1] || m[2];
+  return [p[0] * (k ? parseInt(k, 10) : 1), p[1]];
 }
 
 // Unidades a comprar para cubrir la cantidad de la lista ("750 g", "2 l", "3"). Si falta poco (900 g por 1 kg), vale.
@@ -114,14 +116,18 @@ function waste(line, p) {
 // Devuelve {action: "add"|"skip", product?, units?, reason}
 export function choose(line, items, rule = "marca_blanca") {
   const scored = (items || [])
-    .map((p, rank) => ({ p, rank, score: matchScore(line.name, p.display_name, p.brand), waste: 0 }))
+    .map((p, rank) => ({ p, rank, score: matchScore(line.name, p.display_name, p.brand), waste: 0, units: 1 }))
     .filter((x) => (x.p.units_in_stock ?? 1) > 0 && x.score >= WEAK);
-  if (!scored.length) return { action: "skip", reason: "Dia no tiene uno que encaje" };
-  for (const x of scored) x.waste = waste(line, x.p);
+  if (!scored.length) return { action: "skip", reason: "No hay uno que encaje" };
+  for (const x of scored) {
+    x.waste = waste(line, x.p);
+    x.units = unitsNeeded(line.quantity, x.p.display_name);
+  }
 
   // Mejor encaje primero; a igualdad, que no sobre mucho (más del doble); luego el orden de Dia.
-  const bucket = (w) => (w <= 0.25 ? 0 : w <= 1.5 ? 1 : 2);
-  const best = (a, b) => b.score - a.score || bucket(a.waste) - bucket(b.waste) || a.rank - b.rank;
+  // Muchas unidades sueltas (9 patatas de 240 g) cuentan como sobrar bastante: mejor una malla.
+  const bucket = (x) => (x.units > 4 ? 2 : x.waste <= 0.25 ? 0 : x.waste <= 1.5 ? 1 : 2);
+  const best = (a, b) => b.score - a.score || bucket(a) - bucket(b) || a.rank - b.rank;
   const strong = scored.filter((x) => x.score >= STRONG).sort(best);
   const all = [...scored].sort(best);
 
@@ -132,8 +138,9 @@ export function choose(line, items, rule = "marca_blanca") {
     if (!pick) return { action: "skip", reason: "No hay uno igual y la regla es saltar" };
     reason = "Encaja con la lista";
   } else if (rule === "marca_blanca") {
-    pick = strong.find((x) => x.p.dia_brand) || strong[0] || all.find((x) => x.p.dia_brand) || all[0];
-    reason = pick.p.dia_brand ? "Marca Dia" : "No hay marca Dia, otra marca";
+    const own = (x) => x.p.own_brand ?? x.p.dia_brand;
+    pick = strong.find(own) || strong[0] || all.find(own) || all[0];
+    reason = own(pick) ? "Marca blanca" : "No hay marca blanca, otra marca";
   } else {
     pick = strong[0] || all[0];
     reason = pick.score >= STRONG ? "Encaja con la lista" : "Sustituto parecido";

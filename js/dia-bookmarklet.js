@@ -1,4 +1,4 @@
-// Lo carga el botón "Yes Chef → Dia" de la barra de marcadores, DENTRO de la página de dia.es.
+// Lo carga el botón "Yes Chef" de la barra de marcadores, DENTRO de la web del supermercado.
 // No sabe nada de la cuenta de Yes Chef: la ventanita dia.html le pasa la lista y recibe el resultado.
 
 import { runInDia } from "./dia-run.js";
@@ -21,7 +21,7 @@ function badge(text) {
 }
 
 if (!window.__yeschef) {
-  const st = (window.__yeschef = { running: false, win: window.__yeschefWin || null });
+  const st = (window.__yeschef = { running: false, win: window.__yeschefWin || null, cartPath: "/" });
   const post = (o) => {
     try {
       st.win?.postMessage({ yeschef: true, ...o }, ORIGIN);
@@ -42,8 +42,11 @@ if (!window.__yeschef) {
         try {
           await runInDia(e.data.lines || [], (o) => {
             if (o.type === "progress") badge(`Yes Chef: ${o.done + 1} de ${o.total} · ${o.name}`);
-            if (o.type === "need_login") badge("Yes Chef: entra en tu cuenta de Dia y vuelve a pulsar «Llenar carrito»");
-            if (o.type === "done") badge("Yes Chef: ¡listo! Revisa el carrito y paga tú.");
+            if (o.type === "need_login") badge("Yes Chef: entra en tu cuenta del supermercado y vuelve a pulsar «Llenar carrito»");
+            if (o.type === "done") {
+              st.cartPath = o.cartPath || "/";
+              badge("Yes Chef: ¡listo! Revisa el carrito y paga tú.");
+            }
             if (o.type === "error") badge(`Yes Chef: ${o.message}`);
             post(o);
           });
@@ -52,7 +55,7 @@ if (!window.__yeschef) {
         }
         break;
       case "open-cart":
-        location.href = "/cart";
+        location.href = st.cartPath;
         break;
       default:
         break;
@@ -62,7 +65,7 @@ if (!window.__yeschef) {
 
 window.__yeschef.win = window.__yeschefWin || window.__yeschef.win;
 if (!window.__yeschef.win || window.__yeschef.win.closed) {
-  badge("Yes Chef: el navegador ha bloqueado la ventanita. Permite las ventanas emergentes de dia.es y pulsa otra vez el botón.");
+  badge("Yes Chef: el navegador ha bloqueado la ventanita. Permite las ventanas emergentes de esta web y pulsa otra vez el botón.");
 } else {
   badge("Yes Chef: sigue en la ventanita de Yes Chef");
   window.__yeschef.win.postMessage({ yeschef: true, type: "ready" }, ORIGIN);

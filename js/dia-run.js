@@ -1,36 +1,26 @@
-// Compra en Dia: el asistente se ejecuta DENTRO de dia.es, con la sesión del usuario.
-//  - App Android: se pega como script en la pantalla de Dia (plugin nativo DiaShop).
-//  - Ordenador: un botón de la barra de marcadores carga js/dia-bookmarklet.js en dia.es,
+// Compra en el súper: el asistente se ejecuta DENTRO de la web del supermercado, con la sesión
+// del usuario. Lo propio de cada supermercado está en js/adapters.js (por ahora, Dia).
+//  - App Android: se pega como script en la pantalla del súper (plugin nativo DiaShop).
+//  - Ordenador: un botón de la barra de marcadores carga js/dia-bookmarklet.js en la web del súper,
 //    que habla con la ventanita dia.html de Yes Chef (que es quien lee y marca la lista).
+// (Los nombres "dia" se quedan por compatibilidad con los marcadores y la app ya instalados.)
 
 import * as diaLib from "./dia.js";
+import { ADAPTERS } from "./adapters.js";
+import { MARKETS, marketFor, assistantHosts } from "./markets.js";
 
-// Se ejecuta en la página de dia.es. Recibe la lista y va avisando con report().
-// En la app Android se pega como texto (por eso no usa nada de fuera salvo lib y report).
+// Se ejecuta en la web del supermercado. Recibe la lista y va avisando con report().
+// En la app Android se pega como texto (por eso no usa nada de fuera salvo lib, adapter y report).
 // Una línea con "sku" es una alternativa ya elegida: se añade tal cual, sin buscar.
-async function diaRunner(LINES, lib, report) {
+async function shopRunner(LINES, lib, adapter, report) {
   const { choose, alternatives, fallbackQueries, unitsNeeded } = lib;
   report = report || ((o) => {
     try { window.YesChefDia.postMessage(JSON.stringify(o)); } catch { console.log("[YesChef]", o); }
   });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const api = async (path, opts) => {
-    const r = await fetch(path, { credentials: "include", ...opts });
-    if (!r.ok && r.status !== 204) throw new Error(`Dia respondió ${r.status} en ${path.split("?")[0]}`);
-    return r.status === 204 ? null : r.json();
-  };
-  const search = (q) => api(`/api/v1/search-back/search/reduced?q=${encodeURIComponent(q)}&page=1`);
-  const addToCart = (sku, quantity) => api("/api/v1/cart/current/item", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sku_id: sku, quantity }),
-  });
-  const brief = (p, units) => ({
-    sku: p.sku_id, name: p.display_name, price: p.prices?.price ?? null, units,
-    image: p.image ? new URL(p.image, location.origin).href : null,
-  });
+  const brief = (p, units) => ({ sku: p.sku_id, name: p.display_name, price: p.prices?.price ?? null, units, image: p.image || null });
 
-  // Hasta 4 productos de Dia que se parezcan, buscando cada vez con menos palabras
+  // Hasta 4 productos que se parezcan, buscando cada vez con menos palabras
   async function findAlternatives(line, firstItems) {
     const seen = new Set();
     let alts = alternatives(line, firstItems, 4, seen);
@@ -38,7 +28,7 @@ async function diaRunner(LINES, lib, report) {
     for (const q of fallbackQueries(line.name)) {
       if (alts.length >= 4) break;
       await sleep(150);
-      const more = alternatives(line, (await search(q)).search_items || [], 4 - alts.length, seen);
+      const more = alternatives(line, await adapter.search(q), 4 - alts.length, seen);
       more.forEach((p) => seen.add(p.sku_id));
       alts = alts.concat(more);
     }
@@ -46,9 +36,11 @@ async function diaRunner(LINES, lib, report) {
   }
 
   try {
-    if (!/(^|\.)dia\.es$/.test(location.hostname)) return report({ type: "error", message: "No estamos en dia.es" });
-    const probe = await search("leche");
-    if (probe.login_status === "ANONYMOUS") return report({ type: "need_login" });
+    const h = location.hostname;
+    if (!adapter.hosts.some((d) => h === d || h.endsWith("." + d))) {
+      return report({ type: "error", message: `Esto no es la web de ${adapter.name}` });
+    }
+    if (!(await adapter.loggedIn())) return report({ type: "need_login" });
 
     const results = [];
     for (let i = 0; i < LINES.length; i++) {
@@ -58,7 +50,7 @@ async function diaRunner(LINES, lib, report) {
       let alts = [];
       try {
         if (line.sku) {
-          await addToCart(line.sku, Math.max(1, line.units || 1));
+          await adapter.add(line.sku, Math.max(1, line.units || 1));
           results.push({
             id: line.id, name: line.name, action: "add", reason: "Alternativa elegida", units: line.units || 1,
             product: { sku: line.sku, name: line.product_name || line.name, price: line.price ?? null },
@@ -66,15 +58,15 @@ async function diaRunner(LINES, lib, report) {
           await sleep(250);
           continue;
         }
-        const found = await search(line.name);
-        res = choose(line, found.search_items || [], line.rule);
+        const found = await adapter.search(line.name);
+        res = choose(line, found, line.rule);
         if (res.action === "add") {
           const have = res.product.units_in_cart || 0;
           const add = res.units - have;
-          if (add > 0) await addToCart(res.product.sku_id, add);
+          if (add > 0) await adapter.add(res.product.sku_id, add);
           else res.reason = "Ya estaba en el carrito";
         } else {
-          alts = await findAlternatives(line, found.search_items || []);
+          alts = await findAlternatives(line, found);
         }
       } catch (e) {
         res = { action: "skip", reason: String(e.message || e) };
@@ -86,8 +78,8 @@ async function diaRunner(LINES, lib, report) {
       });
       await sleep(250);
     }
-    const cart = await api("/api/v1/cart/current/reduced").catch(() => null);
-    report({ type: "done", results, total: cart?.total_amount ?? null });
+    const total = await adapter.total().catch(() => null);
+    report({ type: "done", results, total, cartPath: adapter.cartPath, market: adapter.name });
   } catch (e) {
     report({ type: "error", message: String(e.message || e) });
   }
@@ -99,21 +91,24 @@ async function source(path) {
   return t.replace(/^import .*$/gm, "").replace(/^export /gm, "");
 }
 
-export async function buildDiaScript(lines) {
-  const libs = (await source("./shopping.js")) + "\n" + (await source("./dia.js"));
-  return `(function(){\n${libs}\n;(${diaRunner.toString()})(${JSON.stringify(lines)}, { choose, alternatives, fallbackQueries, unitsNeeded }, null);\n})();`;
+export async function buildDiaScript(lines, key = "dia") {
+  if (!ADAPTERS[key]) throw new Error("Este supermercado aún no tiene asistente");
+  const libs = [await source("./shopping.js"), await source("./dia.js"), await source("./adapters.js")].join("\n");
+  return `(function(){\n${libs}\n;(${shopRunner.toString()})(${JSON.stringify(lines)}, { choose, alternatives, fallbackQueries, unitsNeeded }, ADAPTERS[${JSON.stringify(key)}](), null);\n})();`;
 }
 
-// Para el botón del ordenador: se ejecuta directamente en dia.es.
-export function runInDia(lines, report) {
-  return diaRunner(lines, diaLib, report);
+// Para el botón del ordenador: se ejecuta directamente en la web del súper (según dónde estemos).
+export function runInDia(lines, report, host = location.hostname) {
+  const m = marketFor(host);
+  if (!m || !ADAPTERS[m.key]) return report({ type: "error", message: "Yes Chef aún no sabe comprar en esta web" });
+  return shopRunner(lines, diaLib, ADAPTERS[m.key](), report);
 }
 
 // Pasa a «En el carro» lo que se metió en el carrito, con el producto elegido como nota.
-export async function applyResults(sb, pending, results) {
+export async function applyResults(sb, pending, results, market = "Dia") {
   const hasNote = pending.some((i) => "market_note" in i);
   for (const r of results.filter((x) => x.action === "add")) {
-    const note = r.product ? `Dia: ${r.product.name}${r.units > 1 ? ` ×${r.units}` : ""}` : "";
+    const note = r.product ? `${market}: ${r.product.name}${r.units > 1 ? ` ×${r.units}` : ""}` : "";
     const upd = hasNote ? { checked: true, market_note: note.slice(0, 200) } : { checked: true };
     const { error } = await sb.from("shopping_items").update(upd).eq("id", r.id);
     if (error) console.warn("marcar comprado:", error.message);
@@ -169,9 +164,10 @@ export function pickedAlternatives(root, res) {
 export const SITE = "https://yeschef.teenidol.es";
 
 // Enlace para arrastrar a la barra de marcadores. Abre la ventanita de Yes Chef (tiene que ser
-// en el mismo clic, si no el navegador la bloquea) y carga el asistente dentro de dia.es.
+// en el mismo clic, si no el navegador la bloquea) y carga el asistente dentro de la web del súper.
 export function bookmarkletHref(site = SITE) {
-  const code = `(()=>{if(!/(^|\\.)dia\\.es$/.test(location.hostname)){alert('Abre www.dia.es, entra con tu cuenta y pulsa otra vez este botón.');return}`
+  const hosts = assistantHosts().map((d) => d.replace(/\./g, "\\.")).join("|");
+  const code = `(()=>{if(!/(^|\\.)(${hosts})$/.test(location.hostname)){alert('Abre la web de tu supermercado, entra con tu cuenta y pulsa otra vez este botón.');return}`
     + `window.__yeschefWin=window.open('${site}/dia.html','yeschef','popup,width=460,height=720');`
     + `import('${site}/js/dia-bookmarklet.js?v='+Date.now()).catch(e=>alert('Yes Chef: '+e.message))})()`;
   return "javascript:" + encodeURIComponent(code).replace(/%2C/g, ",").replace(/%3A/g, ":").replace(/%2F/g, "/");
@@ -181,11 +177,11 @@ export function isAndroidApp() {
   return !!window.Capacitor?.isNativePlatform?.() && window.Capacitor.getPlatform?.() === "android";
 }
 
-// Abre dia.es dentro de la app, llena el carrito y devuelve {results, total} al volver.
-export async function shopInDia(lines) {
+// Abre la web del súper dentro de la app, llena el carrito y devuelve {results, total} al volver.
+export async function shopInDia(lines, market = MARKETS[0]) {
   const cap = window.Capacitor;
-  const script = await buildDiaScript(lines);
-  const opts = { url: "https://www.dia.es/", script };
+  const script = await buildDiaScript(lines, market.key);
+  const opts = { url: market.url, script, hosts: market.hosts.join(","), title: market.name };
   // La web se carga desde yeschef.teenidol.es sin @capacitor/core, así que no hay registerPlugin:
   // se llama al plugin nativo directamente por el puente de Capacitor.
   if (typeof cap.nativePromise === "function") return cap.nativePromise("DiaShop", "open", opts);

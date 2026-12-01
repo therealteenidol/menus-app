@@ -44,12 +44,18 @@ public class DiaActivity extends AppCompatActivity {
     private String script;
     private boolean running = false;
     private boolean autoTried = false;
+    private String[] hosts = {"dia.es"};
+    private String title = "Dia";
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         script = pendingScript;
+        String h = getIntent().getStringExtra("hosts");
+        if (h != null && !h.isEmpty()) hosts = h.split(",");
+        String t = getIntent().getStringExtra("title");
+        if (t != null && !t.isEmpty()) title = t;
         pendingScript = null;
         lastResult = null;
 
@@ -69,7 +75,7 @@ public class DiaActivity extends AppCompatActivity {
         status.setTextColor(Color.WHITE);
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         status.setPadding(dp(10), 0, dp(10), 0);
-        status.setText("Cargando Dia…");
+        status.setText("Cargando " + title + "…");
         fill = makeButton("Llenar carrito", true);
         fill.setOnClickListener(v -> runScript());
 
@@ -112,9 +118,9 @@ public class DiaActivity extends AppCompatActivity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 CookieManager.getInstance().flush();
-                if (!running) status.setText(script == null ? "Dia" : "Pulsa «Llenar carrito» cuando estés dentro de tu cuenta");
+                if (!running) status.setText(script == null ? title : "Pulsa «Llenar carrito» cuando estés dentro de tu cuenta");
                 // La primera vez lo intenta solo; si no hay sesión, el script lo dirá
-                if (!autoTried && script != null && url != null && url.contains("dia.es")) {
+                if (!autoTried && script != null && isMarket(url)) {
                     autoTried = true;
                     runScript();
                 }
@@ -136,9 +142,8 @@ public class DiaActivity extends AppCompatActivity {
 
     private void runScript() {
         if (running || script == null) return;
-        String url = web.getUrl();
-        if (url == null || !url.contains("dia.es")) {
-            status.setText("Abre dia.es para llenar el carrito");
+        if (!isMarket(web.getUrl())) {
+            status.setText("Abre la web de " + title + " para llenar el carrito");
             return;
         }
         running = true;
@@ -148,10 +153,8 @@ public class DiaActivity extends AppCompatActivity {
     }
 
     private void onMessage(String json) {
-        // Solo vale lo que diga dia.es (no, por ejemplo, la página del banco al pagar)
-        String here = web.getUrl();
-        String host = here == null ? null : android.net.Uri.parse(here).getHost();
-        if (host == null || !(host.equals("dia.es") || host.endsWith(".dia.es"))) return;
+        // Solo vale lo que diga la web del súper (no, por ejemplo, la página del banco al pagar)
+        if (!isMarket(web.getUrl())) return;
         try {
             JSONObject o = new JSONObject(json);
             String type = o.optString("type");
@@ -183,7 +186,9 @@ public class DiaActivity extends AppCompatActivity {
                         }
                     }
                     status.setText(added + " añadidos, " + skipped + " sin añadir. Revisa el carrito y paga tú.");
-                    web.loadUrl("https://www.dia.es/cart");
+                    String cart = o.optString("cartPath", "/");
+                    android.net.Uri u = android.net.Uri.parse(web.getUrl());
+                    web.loadUrl(u.getScheme() + "://" + u.getHost() + (cart.startsWith("/") ? cart : "/"));
                     break;
                 }
                 default:
@@ -192,6 +197,16 @@ public class DiaActivity extends AppCompatActivity {
         } catch (Exception e) {
             status.setText("Error leyendo la respuesta");
         }
+    }
+
+    private boolean isMarket(String url) {
+        String host = url == null ? null : android.net.Uri.parse(url).getHost();
+        if (host == null) return false;
+        for (String d : hosts) {
+            d = d.trim();
+            if (!d.isEmpty() && (host.equals(d) || host.endsWith("." + d))) return true;
+        }
+        return false;
     }
 
     private void finishWithResult() {
