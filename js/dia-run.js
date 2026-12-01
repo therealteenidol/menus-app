@@ -183,9 +183,13 @@ export function isAndroidApp() {
 
 // Abre dia.es dentro de la app, llena el carrito y devuelve {results, total} al volver.
 export async function shopInDia(lines) {
-  const DiaShop = window.Capacitor.registerPlugin("DiaShop");
+  const cap = window.Capacitor;
   const script = await buildDiaScript(lines);
-  return DiaShop.open({ url: "https://www.dia.es/", script });
+  const opts = { url: "https://www.dia.es/", script };
+  // La web se carga desde yeschef.teenidol.es sin @capacitor/core, así que no hay registerPlugin:
+  // se llama al plugin nativo directamente por el puente de Capacitor.
+  if (typeof cap.nativePromise === "function") return cap.nativePromise("DiaShop", "open", opts);
+  return cap.registerPlugin("DiaShop").open(opts);
 }
 
 export const APK_URL = "https://github.com/therealteenidol/menus-app/releases/download/android/yeschef.apk";
