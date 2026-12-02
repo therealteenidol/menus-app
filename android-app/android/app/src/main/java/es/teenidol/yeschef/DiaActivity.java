@@ -46,6 +46,8 @@ public class DiaActivity extends AppCompatActivity {
     private String loginScript;
     private boolean running = false;
     private boolean autoTried = false;
+    private boolean retryAfterLogin = false; // se ha pedido entrar: al entrar, llenar el carrito solo
+    private int autoRuns = 0;
     private String[] hosts = {"dia.es"};
     private String title = "Dia";
 
@@ -129,6 +131,8 @@ public class DiaActivity extends AppCompatActivity {
                 if (!autoTried && script != null && isMarket(url)) {
                     autoTried = true;
                     runScript();
+                } else if (retryAfterLogin && script != null && isMarket(url)) {
+                    autoRetry();
                 }
             }
         });
@@ -158,6 +162,14 @@ public class DiaActivity extends AppCompatActivity {
         web.evaluateJavascript(script, null);
     }
 
+    // Vuelve a probar a llenar el carrito tras entrar en la cuenta (como mucho 4 veces)
+    private void autoRetry() {
+        if (running || script == null || autoRuns >= 4) return;
+        autoRuns++;
+        retryAfterLogin = false;
+        runScript();
+    }
+
     private void onMessage(String json) {
         // Solo vale lo que diga la web del súper (no, por ejemplo, la página del banco al pagar)
         if (!isMarket(web.getUrl())) return;
@@ -169,13 +181,22 @@ public class DiaActivity extends AppCompatActivity {
                     status.setText("Añadiendo " + (o.optInt("done") + 1) + " de " + o.optInt("total") + ": " + o.optString("name"));
                     break;
                 case "login_filled":
-                    if (!running) status.setText(o.optBoolean("password")
-                            ? "He puesto tu usuario y contraseña: pulsa «Entrar» y luego «Llenar carrito»"
-                            : "He puesto tu usuario: escribe la contraseña y entra");
+                    if (running) break;
+                    if (!o.optBoolean("password")) status.setText("He puesto tu usuario: escribe la contraseña y entra");
+                    else if (o.optBoolean("manual")) status.setText("Pulsa «Entrar» (y el captcha, si sale) y luego «Llenar carrito»");
+                    else status.setText("Entrando en " + title + "…");
+                    break;
+                case "login_submitted":
+                    if (running) break;
+                    status.setText("Entrando en " + title + "…");
+                    retryAfterLogin = true;
+                    // Si la entrada no cambia de página (una ventanita), se prueba a los pocos segundos
+                    web.postDelayed(() -> { if (retryAfterLogin) autoRetry(); }, 5000);
                     break;
                 case "need_login":
                     running = false;
                     fill.setEnabled(true);
+                    if (loginScript != null) retryAfterLogin = true;
                     status.setText("Inicia sesión en " + title + " y pulsa «Llenar carrito»");
                     break;
                 case "error":

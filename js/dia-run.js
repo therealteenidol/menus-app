@@ -202,8 +202,9 @@ export async function shopInDia(lines, market = MARKETS[0], login = null) {
 }
 
 // Se ejecuta en cada página del súper (solo en sus dominios) mientras no se haya llenado el carrito:
-// rellena el formulario de entrada con el usuario y la contraseña guardados en Familia > Supermercados.
-// No pulsa «Entrar»: eso, y el captcha si lo hay, lo hace la persona.
+// rellena el formulario de entrada con el usuario y la contraseña guardados en Familia > Supermercados
+// y pulsa «Entrar» (o «Continuar» si se entra en dos pasos). Lo pulsa como mucho 3 veces por sesión, para
+// no reintentar en bucle si la contraseña está mal o sale un captcha: entonces lo hace la persona.
 function loginFiller(U, P) {
   if (window.__yeschefLogin) return;
   window.__yeschefLogin = true;
@@ -220,8 +221,31 @@ function loginFiller(U, P) {
   const USER = 'input[type=email], input[type=text], input[type=tel], input:not([type])';
   const looksUser = (el) => /user|login|email|correo|mail|usuario|dni|nif/i.test(
     `${el.name} ${el.id} ${el.autocomplete} ${el.placeholder} ${el.getAttribute("aria-label") || ""}`) || el.type === "email";
+  const TRIES = "yeschefLoginTries";
+  const tries = () => { try { return Number(sessionStorage.getItem(TRIES)) || 0; } catch { return 0; } };
+  const BUTTON = /^(entrar|iniciar( la)? sesi[oó]n|acceder|identif[ií]ca(te|rse)|continuar|siguiente|login|log in|sign in)$/i;
+  // Pulsa el botón de enviar del formulario, si no hay captcha a la vista
+  const submit = (field) => {
+    if (tries() >= 3) return report({ type: "login_filled", password: !!P, manual: true });
+    const scope = field.form || field.closest("form, [role=dialog], dialog") || document;
+    // Captcha de los de marcar la casilla (el invisible de reCAPTCHA no estorba)
+    const captcha = [...document.querySelectorAll('iframe[src*="recaptcha"][src*="size=normal"], iframe[src*="hcaptcha"], .h-captcha')].some(visible);
+    if (captcha) return report({ type: "login_filled", password: !!P, manual: true });
+    const btns = [...scope.querySelectorAll('button, input[type=submit], [role=button]')].filter(visible);
+    const btn = btns.find((b) => b.type === "submit" && BUTTON.test((b.innerText || b.value || "").trim()))
+      || btns.find((b) => BUTTON.test((b.innerText || b.value || "").trim()))
+      || (field.form ? btns.find((b) => b.type === "submit") : null);
+    if (!btn && !field.form) return report({ type: "login_filled", password: !!P, manual: true });
+    try { sessionStorage.setItem(TRIES, String(tries() + 1)); } catch { /* sin sessionStorage */ }
+    setTimeout(() => {
+      if (btn) btn.click();
+      else if (field.form?.requestSubmit) field.form.requestSubmit();
+      report({ type: "login_submitted" });
+    }, 700);
+  };
   const tick = () => {
     let filled = false;
+    let toSubmit = null;
     const pws = [...document.querySelectorAll("input[type=password]")].filter(visible);
     for (const pw of pws) {
       if (pw.dataset.yeschef) continue;
@@ -233,6 +257,7 @@ function loginFiller(U, P) {
       if (U && user && !user.value) setValue(user, U);
       if (P && !pw.value) setValue(pw, P);
       filled = true;
+      if (P && pw.value === P && (!user || user.value)) toSubmit = pw;
     }
     // Entrada en dos pasos (primero el correo): solo un campo que sea claramente de usuario
     if (!pws.length && U) {
@@ -242,9 +267,11 @@ function loginFiller(U, P) {
         u.dataset.yeschef = "1";
         setValue(u, U);
         filled = true;
+        if (P) toSubmit = u; // primer paso: «Continuar» para que salga la contraseña
       }
     }
     if (filled) report({ type: "login_filled", password: !!P });
+    if (toSubmit) submit(toSubmit);
   };
   tick();
   setInterval(tick, 800);

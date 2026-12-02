@@ -157,7 +157,7 @@ Lo que sigue vale igual para **Mercadona y Carrefour**: se usa el supermercado p
 
 La app Android es la misma web de siempre, pero instalada, y además puede abrir **dia.es por dentro**. En la lista de la compra aparece **Llenar carrito de Dia**: se abre dia.es, entras con tu cuenta de Dia la primera vez (se queda guardada en el móvil) y Yes Chef busca cada producto pendiente y lo mete en tu carrito. Lo añadido pasa a «En el carro» con el producto elegido. **El pago lo haces tú**: Yes Chef nunca toca esa parte. Tu contraseña de Dia no sale del móvil.
 
-**Entrada con la contraseña guardada**: si en *Familia → Supermercados* hay usuario y contraseña del súper principal, la app los pone sola en el formulario de entrada de su web y solo tienes que pulsar «Entrar» (y el captcha, si sale). La contraseña la descifra la función `ai` (acción `market_login`, solo para miembros de la familia) y la app solo la escribe en páginas del propio súper. Hay que volver a desplegar la función `ai` y tener el APK nuevo.
+**Entrada con la contraseña guardada**: si en *Familia → Supermercados* hay usuario y contraseña del súper principal, la app entra sola en su web (rellena el formulario y pulsa «Entrar») y luego llena el carrito. Si sale un captcha o la contraseña falla (lo intenta 3 veces como mucho), entras tú. La contraseña la descifra la función `ai` (acción `market_login`, solo para miembros de la familia) y la app solo la escribe en páginas del propio súper. Hay que volver a desplegar la función `ai` y tener el APK nuevo.
 
 Cada producto de la lista tiene una regla (se cambia en **Editar**):
 
