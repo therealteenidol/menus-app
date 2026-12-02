@@ -188,6 +188,20 @@ input, select, textarea {
 input::placeholder, textarea::placeholder { color: var(--on-surface-variant); opacity: .7; }
 input:hover, select:hover, textarea:hover { border-color: var(--on-surface); }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+/* Contraseña con botón del ojo para verla (único icono de la app, pedido expresamente) */
+.pass-field { position: relative; display: block; }
+.pass-field input { padding-right: 52px; }
+.pass-eye {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  width: 44px; height: 44px; border: 0; border-radius: 50%; background: transparent;
+  display: grid; place-items: center; cursor: pointer; color: var(--on-surface-variant); padding: 0;
+}
+.pass-eye:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
+.pass-eye:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.pass-eye svg { width: 22px; height: 22px; fill: currentColor; }
+.pass-eye[aria-pressed="false"] .slash { display: none; }
+.pass-eye[aria-pressed="true"] { color: var(--primary); }
+input::-ms-reveal, input::-ms-clear { display: none; }
 input[type="checkbox"] { width: 20px; height: 20px; padding: 0; accent-color: var(--primary); flex: none; }
 fieldset { border: 1px solid var(--outline-variant); border-radius: var(--shape-m); padding: 8px 16px 12px; margin: 0; }
 legend { color: var(--on-surface-variant); font-size: .875rem; font-weight: 500; padding: 0 4px; }

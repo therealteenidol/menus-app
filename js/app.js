@@ -1,6 +1,6 @@
 // Yes Chef: app (sin compilación, JavaScript moderno del navegador)
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm";
-import { aggregateIngredients } from "./shopping.js";
+import { aggregateIngredients, productKey } from "./shopping.js";
 import { MARKETS, marketFor } from "./markets.js";
 import { isAndroidApp, shopInDia, APK_URL, applyResults, linesFrom, resultsHtml, bookmarkletHref, pickedAlternatives } from "./dia-run.js";
 
@@ -138,9 +138,36 @@ async function loadAiStatus() {
   }
 }
 
+// ---------- Ver/ocultar contraseña (botón del ojo en todos los campos de contraseña) ----------
+const EYE = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C6.5 5 2.7 9.1 1.5 12c1.2 2.9 5 7 10.5 7s9.3-4.1 10.5-7C21.3 9.1 17.5 5 12 5Zm0 11.5A4.5 4.5 0 1 1 12 7.5a4.5 4.5 0 0 1 0 9Zm0-7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/><path class="slash" d="M3.3 2.3 21.7 20.7l-1.4 1.4L1.9 3.7z"/></svg>`;
+function addPasswordToggles(root) {
+  root.querySelectorAll('input[type="password"]:not([data-eye])').forEach((input) => {
+    input.dataset.eye = "";
+    const wrap = document.createElement("span");
+    wrap.className = "pass-field";
+    input.replaceWith(wrap);
+    wrap.append(input);
+    wrap.insertAdjacentHTML("beforeend",
+      `<button type="button" class="pass-eye" aria-label="Mostrar contraseña" aria-pressed="false">${EYE}</button>`);
+  });
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest?.(".pass-eye");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const input = btn.parentElement.querySelector("input");
+  const show = input.type === "password";
+  input.type = show ? "text" : "password";
+  btn.setAttribute("aria-pressed", String(show));
+  btn.setAttribute("aria-label", show ? "Ocultar contraseña" : "Mostrar contraseña");
+  input.focus();
+}, true);
+
 // ---------- Modal ----------
 function openModal(html) {
   $modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}</div>`;
+  addPasswordToggles($modal);
   $modal.hidden = false;
   document.body.classList.add("modal-open");
   $modal.querySelector("input, textarea, select")?.focus();
@@ -162,6 +189,7 @@ function render() {
     keep[el.id] = el.type === "checkbox" ? el.checked : el.value;
   });
   $app.innerHTML = view();
+  addPasswordToggles($app);
   for (const [id, v] of Object.entries(keep)) {
     const el = document.getElementById(id);
     if (!el || el.dataset.fresh !== undefined) continue;
@@ -374,7 +402,23 @@ async function menuToShop() {
   }
   const all = S.menu.flatMap((i) => i.ingredients || []);
   if (!all.length) throw new Error("El menú no tiene ingredientes.");
-  const agg = aggregateIngredients(all);
+  let agg = aggregateIngredients(all);
+  // Repaso con IA: junta el mismo producto con nombres distintos ("queso parmesano rallado" y "queso rallado")
+  if (agg.length > 1 && aiReady()) {
+    S.aiBusy = "Repasando la lista para no repetir productos…";
+    render();
+    try {
+      const r = await callAI({ action: "merge_list", names: agg.map((a) => a.name) });
+      const rename = new Map();
+      for (const g of r?.groups || []) for (const n of g.items || []) rename.set(productKey(n), g.name);
+      if (rename.size) agg = aggregateIngredients(all, rename);
+    } catch (e) {
+      console.warn("No se pudo repasar la lista con IA", e); // nos quedamos con la junta automática
+    } finally {
+      S.aiBusy = "";
+      render();
+    }
+  }
   if (!confirm(`Se añadirán ${agg.length} productos a la lista. Lo que vino de un menú anterior y no esté marcado se reemplaza; lo que añadisteis a mano se queda. ¿Seguimos?`)) return;
   check(await sb.from("shopping_items").delete().eq("family_id", S.family.id).eq("source", "menu").eq("checked", false));
   check(await sb.from("shopping_items").insert(agg.map((a) => ({

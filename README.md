@@ -144,6 +144,12 @@ Si una familia no ha puesto su API key de Claude, la app puede usar una clave tu
 
 Para cortar la prueba basta con borrar el secreto `ANTHROPIC_API_KEY_DEFAULT` (o poner `AI_TRIAL_FAMILY_LIMIT` a `0`). Lo gastado por cada familia se ve en **Table Editor → ai_trial_usage**.
 
+## Lista de la compra sin productos repetidos
+
+La IA pone a cada ingrediente el nombre con el que se compra y reutiliza los nombres que ya salen en otros platos de la semana. Al pasar el menú a la lista, la app junta el mismo producto escrito de formas distintas (plurales, tildes, orden de palabras, "troceado", "rallado"…) y suma las cantidades. Si hay IA disponible, hace además un repaso final (`merge_list`, cuenta como un uso de IA) para casos como "queso parmesano rallado" y "queso rallado".
+
+Para activarlo en una instalación que ya funciona: **Edge Functions → ai → Code**, sustituye el código por el nuevo [`supabase/functions/ai/index.ts`](supabase/functions/ai/index.ts) y pulsa **Deploy**. Sin ese paso la junta automática de la app funciona igual, pero sin el repaso de la IA ni las nuevas instrucciones.
+
 ## Compra en el súper con la app Android
 
 Lo que sigue vale igual para **Mercadona y Carrefour**: se usa el supermercado principal de la familia. En Carrefour el carrito se llena sin entrar en la cuenta y Carrefour la pide al abrir el carrito; en Mercadona hay que entrar antes.
