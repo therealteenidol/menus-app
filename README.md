@@ -30,6 +30,8 @@ supabase/migrations/0002_grants.sql  permisos de las tablas
 supabase/migrations/0003_supermarkets.sql  supermercados y sus contraseñas cifradas
 supabase/migrations/0004_menu_variants.sql platos distintos por miembro
 supabase/migrations/0005_buy_rules.sql     regla de compra de cada producto (marca blanca, parecido, saltar)
+supabase/migrations/0006_ai_trial.sql      límites de la IA de prueba
+supabase/migrations/0007_members_without_account.sql  miembros sin cuenta (hijos) y código para darles su cuenta
 js/dia.js, js/dia-run.js             asistente de compra (elige productos y llena el carrito)
 js/markets.js, js/adapters.js        supermercados preparados y lo propio de cada uno (Dia, Mercadona, Carrefour)
 dia.html, js/dia-popup.js, js/dia-bookmarklet.js  botón de la barra de marcadores (ordenador)
@@ -47,6 +49,7 @@ supabase/functions/ai/index.ts       función que habla con Claude
 3. Haz lo mismo con [`supabase/migrations/0002_grants.sql`](supabase/migrations/0002_grants.sql) (da a la app permiso para usar las tablas; sin él sale *permission denied for table profiles*).
 4. Y con [`supabase/migrations/0003_supermarkets.sql`](supabase/migrations/0003_supermarkets.sql) (crea los supermercados de la familia).
 5. Y con [`supabase/migrations/0004_menu_variants.sql`](supabase/migrations/0004_menu_variants.sql) (permite platos distintos para cada miembro).
+6. Y con el resto de archivos de `supabase/migrations/`, en orden (0005, 0006, 0007…). El 0007 permite añadir miembros sin cuenta, como los hijos.
 
 ### 2. Configurar el inicio de sesión
 
@@ -184,3 +187,11 @@ Por defecto usa **Claude Opus 5.5**. El administrador de la familia puede cambia
 - El plan gratis de Supabase **pausa el proyecto tras una semana sin uso**. Si pasa, se reactiva desde el panel de Supabase con un clic.
 - Si cambias la base de datos en el futuro, las nuevas migraciones irán en `supabase/migrations/` numeradas (`0002_…`), y se ejecutan igual desde el SQL Editor.
 - Si actualizas la app y el móvil sigue mostrando la versión vieja, cierra y vuelve a abrir la app (el service worker se actualiza solo).
+
+## Miembros sin cuenta (hijos)
+
+En **Familia → Miembros → Añadir miembro sin cuenta** se crea un miembro que no usa la app: tiene sus gustos (cualquiera de la familia los apunta), entra en el menú y la IA lo tiene en cuenta.
+
+Si un día se hace una cuenta, toca **Darle su cuenta** junto a su nombre: sale un código (y un enlace) que caduca en 7 días. Al registrarse, lo pone en **Unirme a una familia**; si ya estaba dentro con su cuenta, en **Familia → Mi cuenta → Vincular**. Sus gustos y sus platos del menú pasan a su cuenta y el miembro sin cuenta desaparece.
+
+Necesita ejecutar [`supabase/migrations/0007_members_without_account.sql`](supabase/migrations/0007_members_without_account.sql) en **SQL Editor**.

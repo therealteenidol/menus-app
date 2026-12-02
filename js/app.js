@@ -79,6 +79,8 @@ function fail(e) {
   let msg = e?.message || String(e);
   if (/members/.test(msg) && /column|schema cache/i.test(msg)) {
     msg = "Falta actualizar la base de datos: ejecuta supabase/migrations/0004_menu_variants.sql en Supabase (mira el README).";
+  } else if (/(add_member|update_member|member_link_code|claim_member)/.test(msg) && /function|schema cache/i.test(msg)) {
+    msg = "Falta actualizar la base de datos: ejecuta supabase/migrations/0007_members_without_account.sql en Supabase (mira el README).";
   }
   toast(msg, 6000);
 }
@@ -87,6 +89,9 @@ function check({ data, error }) {
   return data;
 }
 const isAdmin = () => S.profile?.role === "admin";
+// Miembros sin cuenta (hijos…): has_account = false (SQL 0007)
+const hasAccount = (m) => m.has_account !== false;
+const canRemoveMember = (m) => m.id !== S.user.id && (isAdmin() || (!hasAccount(m) && m.created_by === S.user.id));
 const own = (i) => (i.members || []).filter((id) => S.members.some((m) => m.id === id));
 const isVariant = (i) => (i.members || []).length > 0;
 const memberName = (id) => S.members.find((m) => m.id === id)?.name || "?";
@@ -216,10 +221,10 @@ function noFamilyView() {
   return `<div class="center-card">
     <h1 class="brand">YES CHEF</h1>
     <h2 class="hello">Hola, ${esc(S.profile.name)}</h2>
-    <p class="tagline">Para empezar, crea tu familia o únete a la de alguien con su código de invitación.</p>
+    <p class="tagline">Para empezar, crea tu familia o únete a la de alguien con su código de invitación. Si ya te habían añadido como miembro sin cuenta, usa tu código de miembro y recuperarás tus gustos.</p>
     <form data-form="join" class="stack card">
       <h2>Unirme a una familia</h2>
-      <label>Código de invitación<input id="j-code" name="code" value="${esc(invite)}" data-fresh placeholder="P. ej. K7M2QX9A" autocapitalize="characters" required></label>
+      <label>Código de invitación o de miembro<input id="j-code" name="code" value="${esc(invite)}" data-fresh placeholder="P. ej. K7M2QX9A" autocapitalize="characters" required></label>
       <button class="btn primary">Unirme</button>
     </form>
     <form data-form="create" class="stack card">
@@ -511,9 +516,11 @@ function prefsView() {
       </div>`;
     }).join("");
     return `<article class="card member">
-      <h2>${esc(m.name)}${mine ? " <small class='muted'>(tú)</small>" : ""}</h2>
+      <h2>${esc(m.name)}${mine ? " <small class='muted'>(tú)</small>" : !hasAccount(m) ? " <small class='muted'>(sin cuenta)</small>" : ""}</h2>
       ${mine
         ? `<form data-form="notes" class="mini-add"><input id="my-notes" name="notes" value="${esc(m.notes)}" placeholder="Notas: vegetariana, niño de 5 años, deportista…" maxlength="500"><button class="btn small">Guardar</button></form>`
+        : !hasAccount(m)
+        ? `<form data-form="member-notes" data-id="${m.id}" class="mini-add"><input id="n-${m.id}" name="notes" value="${esc(m.notes)}" placeholder="Notas: niño de 5 años, sin gluten…" maxlength="500"><button class="btn small">Guardar</button></form>`
         : m.notes ? `<p class="muted">${esc(m.notes)}</p>` : ""}
       ${groups}
     </article>`;
@@ -539,8 +546,19 @@ function familyView() {
   </article>
   <article class="card">
     <h2>Miembros</h2>
-    <ul class="members">${S.members.map((m) => `<li><span>${esc(m.name)} ${m.role === "admin" ? `<span class="badge">admin</span>` : ""}</span>
-      ${admin && m.id !== S.user.id ? `<span>${m.role !== "admin" ? `<button class="btn link small" data-act="make-admin" data-id="${m.id}">Hacer admin</button>` : ""}<button class="btn link small danger" data-act="remove-member" data-id="${m.id}">Quitar</button></span>` : ""}</li>`).join("")}</ul>
+    <ul class="members">${S.members.map((m) => {
+      const managed = !hasAccount(m);
+      const acts = [
+        managed ? `<button class="btn link small" data-act="member-edit" data-id="${m.id}">Editar</button>` : "",
+        managed ? `<button class="btn link small" data-act="member-code" data-id="${m.id}">Darle su cuenta</button>` : "",
+        admin && !managed && m.id !== S.user.id && m.role !== "admin" ? `<button class="btn link small" data-act="make-admin" data-id="${m.id}">Hacer admin</button>` : "",
+        canRemoveMember(m) ? `<button class="btn link small danger" data-act="remove-member" data-id="${m.id}">Quitar</button>` : "",
+      ].join("");
+      return `<li><span>${esc(m.name)} ${m.role === "admin" ? `<span class="badge">admin</span>` : ""}${managed ? `<span class="badge soft">sin cuenta</span>` : ""}</span>
+      ${acts ? `<span>${acts}</span>` : ""}</li>`;
+    }).join("")}</ul>
+    <p class="muted small">¿Hijos u otras personas sin móvil? Añádelos sin cuenta: tendrán sus gustos y sus platos. Si un día se hacen una cuenta, toca «Darle su cuenta» y conservarán todo.</p>
+    <div class="row"><button class="btn" data-act="member-new">Añadir miembro sin cuenta</button></div>
   </article>
   <article class="card">
     <h2>Tips para la IA</h2>
@@ -575,9 +593,43 @@ function familyView() {
     <h2>Mi cuenta</h2>
     <form data-form="myname" class="mini-add"><input id="me-name" name="name" value="${esc(S.profile.name)}" maxlength="80" required><button class="btn small">Cambiar nombre</button></form>
     <p class="muted small">${esc(S.user.email)}</p>
+    <form data-form="claim" class="stack">
+      <label>¿Te habían añadido antes de tener cuenta? <span class="muted small">Escribe tu código de miembro para quedarte con tus gustos y platos.</span>
+        <input id="me-claim" name="code" placeholder="P. ej. K7M2QX9A" autocapitalize="characters" required></label>
+      <button class="btn">Vincular</button>
+    </form>
     <div class="row"><button class="btn" data-act="logout">Cerrar sesión</button>
     <button class="btn link danger" data-act="leave">Salir de la familia</button></div>
   </article>`;
+}
+
+// ---------- Miembros sin cuenta ----------
+function memberModal(id) {
+  const m = id ? S.members.find((x) => x.id === id) : null;
+  if (id && !m) return;
+  openModal(`<form data-form="member" class="stack" ${m ? `data-id="${m.id}"` : ""}>
+    <h2>${m ? "Editar miembro" : "Nuevo miembro sin cuenta"}</h2>
+    ${m ? "" : `<p class="muted small">Para hijos u otras personas que no usan la app. Cualquiera de la familia podrá apuntar sus gustos.</p>`}
+    <label>Nombre<input name="name" value="${esc(m?.name || "")}" required maxlength="80" placeholder="Lucía"></label>
+    <label>Notas <span class="muted small">(opcional)</span><input name="notes" value="${esc(m?.notes || "")}" maxlength="500" placeholder="Niña de 5 años, sin gluten…"></label>
+    <div class="row"><button class="btn primary">${m ? "Guardar" : "Añadir"}</button>
+      <button type="button" class="btn link" data-act="close">Cancelar</button></div>
+  </form>`);
+}
+
+function memberCodeLink(code) {
+  return `${location.origin}${location.pathname}#/unirse/${code}`;
+}
+
+function memberCodeModal(m, code) {
+  openModal(`<div class="stack">
+    <h2>Cuenta para ${esc(m.name)}</h2>
+    <p>Cuando ${esc(m.name)} se cree una cuenta en Yes Chef, que use este código en «Unirme a una familia» (o el enlace). Se quedará con sus gustos y sus platos del menú.</p>
+    <div class="code">${esc(code)}</div>
+    <p class="muted small">Sirve una sola vez y caduca en 7 días. Si ya tiene cuenta y está en la familia, puede ponerlo en Familia › Mi cuenta.</p>
+    <div class="row"><button class="btn primary" data-act="member-code-share" data-id="${m.id}" data-code="${esc(code)}">Compartir enlace</button>
+      <button type="button" class="btn link" data-act="close">Cerrar</button></div>
+  </div>`);
 }
 
 // ---------- Supermercados ----------
@@ -638,7 +690,7 @@ async function loadFamily() {
     return;
   }
   S.family = check(await sb.from("families").select("*").eq("id", S.profile.family_id).maybeSingle());
-  S.members = check(await sb.from("profiles").select("id, name, notes, role").eq("family_id", S.profile.family_id).order("created_at"));
+  S.members = check(await sb.from("profiles").select("*").eq("family_id", S.profile.family_id).order("created_at"));
   await loadAiStatus();
 }
 async function loadMenu() {
@@ -800,15 +852,37 @@ document.addEventListener("click", async (e) => {
         if (!confirm("El código y el enlace actuales dejarán de funcionar. ¿Cambiar?")) return;
         check(await sb.rpc("regenerate_invite_code"));
         return await refreshAll();
+      case "member-new": return memberModal(null);
+      case "member-edit": return memberModal(el.dataset.id);
+      case "member-code": {
+        const m = S.members.find((x) => x.id === el.dataset.id);
+        if (!m) return;
+        const code = check(await sb.rpc("member_link_code", { p_id: m.id }));
+        return memberCodeModal(m, code);
+      }
+      case "member-code-share": {
+        const m = S.members.find((x) => x.id === el.dataset.id);
+        const code = el.dataset.code, link = memberCodeLink(code);
+        const text = `${m ? m.name + ", ya" : "Ya"} puedes tener tu cuenta en Yes Chef y conservar tus gustos (código ${code})`;
+        if (navigator.share) {
+          try { await navigator.share({ title: "Yes Chef", text, url: link }); } catch { /* cancelado */ }
+        } else {
+          await navigator.clipboard.writeText(link);
+          toast("Enlace copiado");
+        }
+        return;
+      }
       case "make-admin":
         check(await sb.rpc("make_admin", { p_user: el.dataset.id }));
         return await refreshAll();
       case "remove-member":
-        if (!confirm("¿Quitar a este miembro de la familia?")) return;
+        if (!confirm(hasAccount(S.members.find((m) => m.id === el.dataset.id) || {})
+          ? "¿Quitar a este miembro de la familia?"
+          : "¿Borrar a este miembro? Se perderán sus gustos.")) return;
         check(await sb.rpc("remove_member", { p_user: el.dataset.id }));
         return await refreshAll();
       case "leave":
-        if (!confirm(S.members.length === 1
+        if (!confirm(S.members.filter(hasAccount).length === 1
           ? "Eres el último miembro: se borrarán la familia, sus menús y su lista. ¿Seguro?"
           : "¿Salir de la familia? Dejarás de ver sus menús y su lista.")) return;
         check(await sb.rpc("leave_family"));
@@ -992,6 +1066,30 @@ document.addEventListener("submit", async (e) => {
         check(await sb.from("profiles").update({ notes: v("notes").slice(0, 500) }).eq("id", S.user.id));
         await refreshAll();
         toast("Guardado");
+        break;
+      case "member": {
+        if (form.dataset.id) {
+          check(await sb.rpc("update_member", { p_id: form.dataset.id, p_name: v("name"), p_notes: v("notes") }));
+        } else {
+          check(await sb.rpc("add_member", { p_name: v("name"), p_notes: v("notes") }));
+        }
+        closeModal();
+        await refreshAll();
+        toast(form.dataset.id ? "Guardado" : "Miembro añadido. Apunta sus gustos en Gustos.");
+        break;
+      }
+      case "member-notes": {
+        const m = S.members.find((x) => x.id === form.dataset.id);
+        check(await sb.rpc("update_member", { p_id: form.dataset.id, p_name: m?.name || "", p_notes: v("notes") }));
+        await refreshAll();
+        toast("Guardado");
+        break;
+      }
+      case "claim":
+        check(await sb.rpc("claim_member", { p_code: v("code") }));
+        await refreshAll();
+        toast("¡Listo! Ya tienes tus gustos y platos.");
+        location.hash = "#/gustos";
         break;
       case "myname":
         check(await sb.from("profiles").update({ name: v("name").slice(0, 80) }).eq("id", S.user.id));

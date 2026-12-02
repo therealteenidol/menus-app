@@ -260,6 +260,7 @@ details summary { cursor: pointer; color: var(--primary); font-weight: 500; padd
   padding: 2px 10px;
   vertical-align: middle;
 }
+.badge.soft { background: var(--surface-high); color: var(--on-surface-variant, inherit); margin-left: 4px; }
 .empty-state { text-align: center; color: var(--on-bg-muted); padding: 40px 16px; font-size: 1rem; }
 .empty-state a { color: var(--on-bg); }
 
