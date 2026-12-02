@@ -511,7 +511,16 @@ function bookmarkletModal() {
 async function diaShop(lines = null) {
   const pending = S.shop.filter((i) => !i.checked);
   if (!pending.length) return toast("No hay nada pendiente en la lista");
-  const res = await shopInDia(lines || linesFrom(pending), shopMarket().preset || MARKETS[0]);
+  const { preset, saved } = shopMarket();
+  // Usuario y contraseña guardados en Familia > Supermercados: la app rellena con ellos la entrada del súper
+  let login = null;
+  if (saved && (saved.username || saved.has_password)) {
+    login = await callAI({ action: "market_login", id: saved.id }).catch((e) => {
+      console.warn("market_login:", e.message);
+      return saved.username ? { username: saved.username, password: "" } : null;
+    });
+  }
+  const res = await shopInDia(lines || linesFrom(pending), preset || MARKETS[0], login);
   if (res?.type !== "done") {
     if (res?.type === "error") toast(`Dia: ${res.message}`, 6000);
     return;

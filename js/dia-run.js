@@ -188,14 +188,71 @@ export function isAndroidApp() {
 }
 
 // Abre la web del súper dentro de la app, llena el carrito y devuelve {results, total} al volver.
-export async function shopInDia(lines, market = MARKETS[0]) {
+// login: {username, password} guardados en Familia > Supermercados (opcional), para rellenar la entrada.
+export async function shopInDia(lines, market = MARKETS[0], login = null) {
   const cap = window.Capacitor;
   const script = await buildDiaScript(lines, market.key);
   const opts = { url: market.url, script, hosts: market.hosts.join(","), title: market.name };
+  const loginScript = login && buildLoginScript(login.username, login.password);
+  if (loginScript) opts.loginScript = loginScript;
   // La web se carga desde yeschef.teenidol.es sin @capacitor/core, así que no hay registerPlugin:
   // se llama al plugin nativo directamente por el puente de Capacitor.
   if (typeof cap.nativePromise === "function") return cap.nativePromise("DiaShop", "open", opts);
   return cap.registerPlugin("DiaShop").open(opts);
+}
+
+// Se ejecuta en cada página del súper (solo en sus dominios) mientras no se haya llenado el carrito:
+// rellena el formulario de entrada con el usuario y la contraseña guardados en Familia > Supermercados.
+// No pulsa «Entrar»: eso, y el captcha si lo hay, lo hace la persona.
+function loginFiller(U, P) {
+  if (window.__yeschefLogin) return;
+  window.__yeschefLogin = true;
+  const report = (o) => {
+    try { window.YesChefDia.postMessage(JSON.stringify(o)); } catch { /* fuera de la app */ }
+  };
+  const setValue = (el, v) => {
+    const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    d.set.call(el, v); // así se enteran React y compañía
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) && !el.disabled && !el.readOnly;
+  const USER = 'input[type=email], input[type=text], input[type=tel], input:not([type])';
+  const looksUser = (el) => /user|login|email|correo|mail|usuario|dni|nif/i.test(
+    `${el.name} ${el.id} ${el.autocomplete} ${el.placeholder} ${el.getAttribute("aria-label") || ""}`) || el.type === "email";
+  const tick = () => {
+    let filled = false;
+    const pws = [...document.querySelectorAll("input[type=password]")].filter(visible);
+    for (const pw of pws) {
+      if (pw.dataset.yeschef) continue;
+      pw.dataset.yeschef = "1";
+      const scope = pw.form || document;
+      const users = [...scope.querySelectorAll(USER)].filter(visible);
+      // El campo de usuario es el último antes de la contraseña
+      const user = users.filter((u) => u.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING).pop();
+      if (U && user && !user.value) setValue(user, U);
+      if (P && !pw.value) setValue(pw, P);
+      filled = true;
+    }
+    // Entrada en dos pasos (primero el correo): solo un campo que sea claramente de usuario
+    if (!pws.length && U) {
+      for (const u of [...document.querySelectorAll(USER)].filter(visible)) {
+        if (u.dataset.yeschef || u.value || !looksUser(u) || !u.form) continue;
+        if (!/login|access|signin|sign-in|auth|cuenta|account|identif/i.test(location.href + " " + (u.form.action || ""))) continue;
+        u.dataset.yeschef = "1";
+        setValue(u, U);
+        filled = true;
+      }
+    }
+    if (filled) report({ type: "login_filled", password: !!P });
+  };
+  tick();
+  setInterval(tick, 800);
+}
+
+export function buildLoginScript(username, password) {
+  if (!username && !password) return null;
+  return `(${loginFiller.toString()})(${JSON.stringify(username || "")}, ${JSON.stringify(password || "")});`;
 }
 
 export const APK_URL = "https://github.com/therealteenidol/menus-app/releases/download/android/yeschef.apk";

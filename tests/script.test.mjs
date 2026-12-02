@@ -21,3 +21,11 @@ test("cada módulo tiene su ámbito y solo comparte lo exportado", () => {
   new Function("__m", `${a}\n${b}`)(__m);
   assert.equal(__m.b.g(), 3);
 });
+
+test("el script de entrada compila y lleva bien escapada la contraseña", async () => {
+  const { buildLoginScript } = await import("../js/dia-run.js");
+  assert.equal(buildLoginScript("", ""), null);
+  const s = buildLoginScript("ana@example.com", 'p"a\'ss</script>');
+  assert.doesNotThrow(() => new Function(s));
+  assert.ok(s.includes(JSON.stringify('p"a\'ss</script>')));
+});

@@ -26,6 +26,8 @@ public class DiaShopPlugin extends Plugin {
         }
         // El script puede ser grande: se pasa por memoria y no por el Intent
         DiaActivity.pendingScript = script;
+        // Rellena la entrada del súper con el usuario y la contraseña guardados (si los hay)
+        DiaActivity.pendingLoginScript = call.getString("loginScript");
         Intent intent = new Intent(getContext(), DiaActivity.class);
         intent.putExtra("url", call.getString("url", "https://www.dia.es/"));
         intent.putExtra("hosts", call.getString("hosts", "dia.es"));
