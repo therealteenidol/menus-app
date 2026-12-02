@@ -625,7 +625,8 @@ function familyView() {
     <form data-form="settings" class="stack">
       <label>Nombre de la familia<input id="f-name" name="name" value="${esc(f.name)}" maxlength="100"></label>
       <label>Modelo<select id="f-model" name="ai_model">${Object.entries(MODELS).map(([id, l]) => `<option value="${id}" ${id === f.ai_model ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <label>Raciones por comida <span class="muted small">(0 = una por miembro)</span><input id="f-serv" name="servings" type="number" min="0" max="20" value="${f.servings}"></label>
+      <label>¿Para cuántas personas se cocina?<select id="f-serv" name="servings">${servingsOptions(f.servings)}</select></label>
+      <p class="muted small">La IA calcula las cantidades de la lista de la compra para este número de personas. Cámbialo solo si suele comer en casa alguien más (o menos) que los miembros de la familia.</p>
       <fieldset><legend>Comidas a planificar</legend>
         ${MEALS.map((m) => `<label class="inline"><input type="checkbox" name="meals" value="${m}" ${familyMeals().includes(m) ? "checked" : ""}> ${MEAL_LABEL[m]}</label>`).join("")}
       </fieldset>
@@ -645,6 +646,14 @@ function familyView() {
     <div class="row"><button class="btn" data-act="logout">Cerrar sesión</button>
     <button class="btn link danger" data-act="leave">Salir de la familia</button></div>
   </article>`;
+}
+
+// Personas para las que se cocina: 0 = tantas como miembros (se adapta si entra o sale alguien)
+function servingsOptions(current) {
+  const n = S.members.length;
+  const opts = [`<option value="0" ${!current ? "selected" : ""}>Todos los miembros (ahora ${n} ${n === 1 ? "persona" : "personas"})</option>`];
+  for (let i = 1; i <= 20; i++) opts.push(`<option value="${i}" ${current === i ? "selected" : ""}>${i} ${i === 1 ? "persona" : "personas"}</option>`);
+  return opts.join("");
 }
 
 // ---------- Miembros sin cuenta ----------
