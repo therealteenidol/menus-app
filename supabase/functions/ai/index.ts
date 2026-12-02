@@ -11,6 +11,9 @@
 //                                               (solo admin) crea o edita un supermercado; la contraseña
 //                                               se guarda cifrada y nunca se devuelve
 //   delete_supermarket { id }                   (solo admin) borra un supermercado y su contraseña
+//   market_login       { id }                   (cualquier miembro de la familia) usuario y contraseña de un
+//                                               supermercado, para que la app Android rellene el formulario
+//                                               de entrada de la web del súper
 //   ai_status                                   si hay key propia y, si no, los usos de prueba del mes
 //
 // Si la familia no tiene key, generate_week / ingredients / regenerate usan la clave de prueba
@@ -613,6 +616,28 @@ async function supermarketAction(
   return { ok: true, id: smId };
 }
 
+// Usuario y contraseña de un supermercado de la familia, para rellenar su formulario de entrada.
+// Solo de la familia de quien llama (familyId sale de su sesión, no del cuerpo).
+async function marketLogin(admin: SupabaseClient, familyId: string, body: Record<string, unknown>) {
+  const id = String(body.id ?? "");
+  if (!id) throw new UserError("Falta el supermercado");
+  const { data: sm } = await admin.from("supermarkets").select("id, username, has_password")
+    .eq("id", id).eq("family_id", familyId).maybeSingle();
+  if (!sm) throw new UserError("Ese supermercado no existe", 404);
+  let password = "";
+  if (sm.has_password) {
+    const { data: sec } = await admin.from("supermarket_secrets").select("password_enc").eq("supermarket_id", sm.id).maybeSingle();
+    if (sec) {
+      try {
+        password = await decrypt(sec.password_enc);
+      } catch {
+        throw new UserError("No se pudo descifrar la contraseña. Vuelve a guardarla en Familia > Supermercados.", 409);
+      }
+    }
+  }
+  return { username: sm.username || "", password };
+}
+
 // ---------- Servidor ----------
 
 // ---------- Clave de prueba (por defecto) ----------
@@ -713,6 +738,8 @@ Deno.serve(async (req) => {
       if (profile.role !== "admin") throw new UserError("Solo el administrador puede cambiar los supermercados", 403);
       return json(await supermarketAction(admin, family.id, action, body));
     }
+
+    if (action === "market_login") return json(await marketLogin(admin, family.id, body));
 
     if (action === "ai_status") return json(await aiStatus(admin, family.id));
     if (!["generate_week", "ingredients", "regenerate"].includes(action)) throw new UserError("Acción desconocida", 404);

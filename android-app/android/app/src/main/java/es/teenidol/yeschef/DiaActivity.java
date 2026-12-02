@@ -34,6 +34,7 @@ import org.json.JSONObject;
 public class DiaActivity extends AppCompatActivity {
 
     static String pendingScript;
+    static String pendingLoginScript;
     static String lastResult;
 
     private static final int GREEN = Color.parseColor("#1F6E55");
@@ -42,6 +43,7 @@ public class DiaActivity extends AppCompatActivity {
     private TextView status;
     private Button fill;
     private String script;
+    private String loginScript;
     private boolean running = false;
     private boolean autoTried = false;
     private String[] hosts = {"dia.es"};
@@ -52,6 +54,8 @@ public class DiaActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         script = pendingScript;
+        loginScript = pendingLoginScript;
+        pendingLoginScript = null;
         String h = getIntent().getStringExtra("hosts");
         if (h != null && !h.isEmpty()) hosts = h.split(",");
         String t = getIntent().getStringExtra("title");
@@ -118,6 +122,8 @@ public class DiaActivity extends AppCompatActivity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 CookieManager.getInstance().flush();
+                // Solo en la web del súper: la contraseña no se pega en ninguna otra página
+                if (loginScript != null && isMarket(url)) view.evaluateJavascript(loginScript, null);
                 if (!running) status.setText(script == null ? title : "Pulsa «Llenar carrito» cuando estés dentro de tu cuenta");
                 // La primera vez lo intenta solo; si no hay sesión, el script lo dirá
                 if (!autoTried && script != null && isMarket(url)) {
@@ -162,10 +168,15 @@ public class DiaActivity extends AppCompatActivity {
                 case "progress":
                     status.setText("Añadiendo " + (o.optInt("done") + 1) + " de " + o.optInt("total") + ": " + o.optString("name"));
                     break;
+                case "login_filled":
+                    if (!running) status.setText(o.optBoolean("password")
+                            ? "He puesto tu usuario y contraseña: pulsa «Entrar» y luego «Llenar carrito»"
+                            : "He puesto tu usuario: escribe la contraseña y entra");
+                    break;
                 case "need_login":
                     running = false;
                     fill.setEnabled(true);
-                    status.setText("Inicia sesión en Dia y pulsa «Llenar carrito»");
+                    status.setText("Inicia sesión en " + title + " y pulsa «Llenar carrito»");
                     break;
                 case "error":
                     running = false;
@@ -176,6 +187,7 @@ public class DiaActivity extends AppCompatActivity {
                     running = false;
                     lastResult = json;
                     script = null; // ya está: no repetir sin querer
+                    loginScript = null;
                     fill.setVisibility(View.GONE);
                     JSONArray r = o.optJSONArray("results");
                     int added = 0, skipped = 0;
