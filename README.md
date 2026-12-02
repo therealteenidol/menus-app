@@ -32,6 +32,7 @@ supabase/migrations/0004_menu_variants.sql platos distintos por miembro
 supabase/migrations/0005_buy_rules.sql     regla de compra de cada producto (marca blanca, parecido, saltar)
 supabase/migrations/0006_ai_trial.sql      límites de la IA de prueba
 supabase/migrations/0007_members_without_account.sql  miembros sin cuenta (hijos) y código para darles su cuenta
+supabase/migrations/0008_double_portion.sql          ración doble para quien come más de lo normal
 js/dia.js, js/dia-run.js             asistente de compra (elige productos y llena el carrito)
 js/markets.js, js/adapters.js        supermercados preparados y lo propio de cada uno (Dia, Mercadona, Carrefour)
 dia.html, js/dia-popup.js, js/dia-bookmarklet.js  botón de la barra de marcadores (ordenador)
@@ -49,7 +50,7 @@ supabase/functions/ai/index.ts       función que habla con Claude
 3. Haz lo mismo con [`supabase/migrations/0002_grants.sql`](supabase/migrations/0002_grants.sql) (da a la app permiso para usar las tablas; sin él sale *permission denied for table profiles*).
 4. Y con [`supabase/migrations/0003_supermarkets.sql`](supabase/migrations/0003_supermarkets.sql) (crea los supermercados de la familia).
 5. Y con [`supabase/migrations/0004_menu_variants.sql`](supabase/migrations/0004_menu_variants.sql) (permite platos distintos para cada miembro).
-6. Y con el resto de archivos de `supabase/migrations/`, en orden (0005, 0006, 0007…). El 0007 permite añadir miembros sin cuenta, como los hijos.
+6. Y con el resto de archivos de `supabase/migrations/`, en orden (0005, 0006, 0007, 0008…). El 0007 permite añadir miembros sin cuenta, como los hijos, y el 0008 marcar a quien come el doble.
 
 ### 2. Configurar el inicio de sesión
 

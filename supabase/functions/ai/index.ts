@@ -54,7 +54,7 @@ type MenuItem = {
   id: number; day: number; meal: string; dish: string; notes: string; ingredients: Ingredient[] | null;
   members: string[] | null;
 };
-type Member = { id: string; name: string; notes: string; label: string };
+type Member = { id: string; name: string; notes: string; label: string; portions: number };
 
 // ---------- Cifrado de la API key (AES-GCM) ----------
 
@@ -143,7 +143,7 @@ async function claudeJson<T>(
 
 async function familyContext(db: SupabaseClient, family: Family) {
   const { data: members, error } = await db
-    .from("profiles").select("id, name, notes").eq("family_id", family.id).order("created_at");
+    .from("profiles").select("id, name, notes, double_portion").eq("family_id", family.id).order("created_at");
   if (error) throw error;
   const { data: prefs, error: e2 } = await db.from("preferences").select("user_id, kind, item").order("item");
   if (e2) throw e2;
@@ -155,34 +155,34 @@ async function familyContext(db: SupabaseClient, family: Family) {
     let label = base, n = 2;
     while (used.has(label.toLowerCase())) label = `${base} (${n++})`;
     used.add(label.toLowerCase());
-    list.push({ id: m.id, name: m.name, notes: m.notes, label });
+    list.push({ id: m.id, name: m.name, notes: m.notes, label, portions: m.double_portion ? 2 : 1 });
   }
   const lines = ["Miembros de la familia:"];
   for (const m of list) {
     const mine = (k: string) => (prefs ?? []).filter((p) => p.user_id === m.id && p.kind === k).map((p) => p.item);
     const like = mine("like"), dislike = mine("dislike"), allergy = mine("allergy");
     lines.push(
-      `- ${m.label}${m.notes ? ` (${m.notes})` : ""}: le gusta: ${like.join(", ") || "—"}; ` +
+      `- ${m.label}${m.notes ? ` (${m.notes})` : ""}${m.portions > 1 ? " (come ración doble)" : ""}: le gusta: ${like.join(", ") || "—"}; ` +
         `NO le gusta: ${dislike.join(", ") || "—"}; ALERGIAS/INTOLERANCIAS: ${allergy.join(", ") || "ninguna"}`,
     );
   }
-  const servings = family.servings > 0 ? family.servings : Math.max(1, members?.length ?? 1);
+  const servings = family.servings > 0 ? family.servings : Math.max(1, list.reduce((n, m) => n + m.portions, 0));
   lines.push("", `Raciones por comida: ${servings}`);
   const tips = (family.tips ?? "").split("\n").map((t) => t.trim()).filter(Boolean);
   if (tips.length) lines.push("", "Indicaciones permanentes de la familia:", ...tips.map((t) => `- ${t}`));
   return { text: lines.join("\n"), servings, members: list };
 }
 
-// Raciones de un plato: los platos propios, una por persona; el común, el resto.
-function dishServings(item: MenuItem, week: MenuItem[], total: number, memberIds: Set<string>): number {
-  const own = (item.members ?? []).filter((id) => memberIds.has(id));
-  if ((item.members ?? []).length) return own.length;
+// Raciones de un plato: los platos propios, las de sus miembros (2 si come el doble); el común, el resto.
+function dishServings(item: MenuItem, week: MenuItem[], total: number, portions: Map<string, number>): number {
+  const sum = (ids: Iterable<string>) => [...ids].reduce((n, id) => n + (portions.get(id) ?? 0), 0);
+  if ((item.members ?? []).length) return sum(new Set(item.members));
   const covered = new Set<string>();
   for (const w of week) {
     if (w.day !== item.day || w.meal !== item.meal || !(w.members ?? []).length || !w.dish) continue;
-    for (const id of w.members!) if (memberIds.has(id)) covered.add(id);
+    for (const id of w.members!) covered.add(id);
   }
-  return Math.max(0, total - covered.size);
+  return Math.max(0, total - sum(covered));
 }
 
 function namesOf(ids: string[] | null, members: Member[]): string {
@@ -394,10 +394,10 @@ async function fillIngredients(db: SupabaseClient, family: Family, apiKey: strin
   if (error) throw error;
   const all = (weekRows ?? []) as MenuItem[];
   const ctx = await familyContext(db, family);
-  const memberIds = new Set(ctx.members.map((m) => m.id));
+  const portions = new Map(ctx.members.map((m) => [m.id, m.portions] as [string, number]));
   const withServings = all
     .filter((p) => p.dish && p.ingredients === null)
-    .map((p) => ({ ...p, servings: dishServings(p, all, ctx.servings, memberIds) }));
+    .map((p) => ({ ...p, servings: dishServings(p, all, ctx.servings, portions) }));
 
   // Platos que no come nadie (p. ej. todos tienen su plato propio): sin ingredientes
   for (const p of withServings.filter((p) => p.servings === 0)) {
@@ -459,7 +459,7 @@ async function regenerate(db: SupabaseClient, family: Family, apiKey: string, bo
   const week = (weekData ?? []) as MenuItem[];
   const hint = String(body.hint ?? "").trim().slice(0, 500);
   const ctx = await familyContext(db, family);
-  const memberIds = new Set(ctx.members.map((m) => m.id));
+  const portions = new Map(ctx.members.map((m) => [m.id, m.portions] as [string, number]));
   let prompt = ctx.text + "\n\nMenú actual de la semana:\n";
   for (const w of week) {
     if (w.id === item.id || !w.dish) continue;
@@ -482,7 +482,7 @@ async function regenerate(db: SupabaseClient, family: Family, apiKey: string, bo
     `\nPropón un plato NUEVO para el ${DAY_NAMES[item.day]} (${item.meal})${forWhom}` +
     (item.dish ? ` que sustituya a "${item.dish}"` : "") + " y no repita lo que ya hay en la semana.";
   if (hint) prompt += `\nPetición concreta: ${hint}`;
-  const servings = Math.max(1, dishServings(item as MenuItem, week, ctx.servings, memberIds));
+  const servings = Math.max(1, dishServings(item as MenuItem, week, ctx.servings, portions));
   prompt += `\nIncluye los ingredientes a comprar para ${servings} ${servings === 1 ? "ración" : "raciones"} (sin agua ni sal). En notes, una nota muy breve o cadena vacía.`;
   prompt += "\n" + NAME_RULES + usedNames(week, item.id);
   const schema = {
