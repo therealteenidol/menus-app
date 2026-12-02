@@ -194,7 +194,11 @@ const ingredientSchema = {
   items: {
     type: "object",
     properties: {
-      name: { type: "string", description: 'Ingrediente genérico en singular, p.ej. "tomate", "pechuga de pollo"' },
+      name: {
+        type: "string",
+        description: 'Producto tal como se compra en el súper, genérico y en singular, sin cómo se prepara ' +
+          '(p.ej. "tomate", "pechuga de pollo", "queso rallado"; no "pechuga de pollo troceada")',
+      },
       quantity: { type: "string", description: 'Cantidad total para las raciones indicadas, p.ej. "500 g", "2 ud", "1 l"' },
       section: { type: "string", enum: SECTIONS },
     },
@@ -202,6 +206,32 @@ const ingredientSchema = {
     additionalProperties: false,
   },
 };
+
+// Reglas para que la lista de la compra no repita el mismo producto con nombres distintos
+const NAME_RULES =
+  "Nombres de ingredientes: escribe el producto tal como se compra en el supermercado, genérico y en singular, " +
+  'sin cómo se prepara (nada de "troceado", "picado", "en dados", "fileteado"; eso va en la receta, no en la compra). ' +
+  "Usa siempre el mismo nombre para el mismo producto en todos los platos " +
+  '(no mezcles "muslo de pollo" y "muslo de pollo troceado", "pan de barra" y "barra de pan", ' +
+  '"queso parmesano rallado" y "queso rallado": elige uno y repítelo). ' +
+  "Solo usa nombres distintos si en la tienda son productos distintos (tomate y tomate triturado, leche y leche de coco).";
+
+// Nombres que ya salen en otros platos de la semana, para que Claude los reutilice tal cual
+function usedNames(week: MenuItem[], skip?: number): string {
+  const names = new Map<string, string>();
+  for (const w of week) {
+    if (w.id === skip) continue;
+    for (const i of w.ingredients ?? []) {
+      const n = String(i?.name ?? "").trim();
+      if (n && !names.has(n.toLowerCase())) names.set(n.toLowerCase(), n);
+    }
+  }
+  const list = [...names.values()].slice(0, 200);
+  return list.length
+    ? "\nIngredientes que ya están en la lista de esta semana; si necesitas el mismo producto, usa exactamente este nombre: " +
+      list.join("; ") + "."
+    : "";
+}
 
 function cleanIngredients(list: unknown): Ingredient[] {
   if (!Array.isArray(list)) return [];
@@ -381,7 +411,8 @@ async function fillIngredients(db: SupabaseClient, family: Family, apiKey: strin
     ctx.text + "\n\n" +
     "Calcula la lista de ingredientes para comprar de cada plato, para las raciones que se indican en cada uno " +
     "(algunos platos son solo para algún miembro). " +
-    "No incluyas agua, sal ni aceite de oliva salvo cantidades grandes. Usa cantidades de compra realistas.\n\nPlatos:\n" +
+    "No incluyas agua, sal ni aceite de oliva salvo cantidades grandes. Usa cantidades de compra realistas.\n" +
+    NAME_RULES + usedNames(all) + "\n\nPlatos:\n" +
     pending.map((p) => {
       const who = (p.members ?? []).length ? `, solo para ${namesOf(p.members, ctx.members)}` : "";
       return `- id ${p.id} (${p.servings} ${p.servings === 1 ? "ración" : "raciones"}${who}): ${p.dish}${p.notes ? ` (${p.notes})` : ""}`;
@@ -453,6 +484,7 @@ async function regenerate(db: SupabaseClient, family: Family, apiKey: string, bo
   if (hint) prompt += `\nPetición concreta: ${hint}`;
   const servings = Math.max(1, dishServings(item as MenuItem, week, ctx.servings, memberIds));
   prompt += `\nIncluye los ingredientes a comprar para ${servings} ${servings === 1 ? "ración" : "raciones"} (sin agua ni sal). En notes, una nota muy breve o cadena vacía.`;
+  prompt += "\n" + NAME_RULES + usedNames(week, item.id);
   const schema = {
     type: "object",
     properties: { dish: { type: "string" }, notes: { type: "string" }, ingredients: ingredientSchema },
@@ -468,6 +500,48 @@ async function regenerate(db: SupabaseClient, family: Family, apiKey: string, bo
   }).eq("id", item.id);
   if (up.error) throw up.error;
   return { ok: true };
+}
+
+// Repaso final de la lista: Claude dice qué nombres son el mismo producto y la app suma las cantidades
+async function mergeList(family: Family, apiKey: string, body: Record<string, unknown>) {
+  const names = (Array.isArray(body.names) ? body.names : [])
+    .map((n) => String(n ?? "").trim().slice(0, 150)).filter(Boolean).slice(0, 300);
+  if (names.length < 2) return { ok: true, groups: [] };
+  const prompt =
+    "Esta es una lista de la compra numerada. Busca los productos que están repetidos con nombres distintos y " +
+    "que en el supermercado son el mismo producto (p.ej. \"muslo de pollo\" y \"muslo de pollo troceado\"; " +
+    "\"queso parmesano rallado\" y \"queso rallado\"; \"pan de barra\" y \"barra de pan\"). " +
+    "No juntes productos que se compran por separado (tomate y tomate triturado, leche y leche de coco, ajo y ajo en polvo, cebolla y cebolla morada). " +
+    "Devuelve solo los grupos de 2 o más elementos, con el nombre a usar en la lista (corto, como se compra) " +
+    "y los números de sus elementos. Si no hay repetidos, devuelve una lista vacía.\n\n" +
+    names.map((n, i) => `${i}. ${n}`).join("\n");
+  const schema = {
+    type: "object",
+    properties: {
+      groups: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { name: { type: "string" }, items: { type: "array", items: { type: "integer" } } },
+          required: ["name", "items"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["groups"],
+    additionalProperties: false,
+  };
+  const out = await claudeJson<{ groups: { name: string; items: number[] }[] }>(
+    apiKey, family, prompt, schema, "low", 8000,
+  );
+  const seen = new Set<number>();
+  const groups = (out.groups ?? []).map((g) => ({
+    name: String(g.name ?? "").trim().slice(0, 150),
+    items: [...new Set((g.items ?? []).map(Number))]
+      .filter((i) => Number.isInteger(i) && i >= 0 && i < names.length && !seen.has(i) && (seen.add(i), true))
+      .map((i) => names[i]),
+  })).filter((g) => g.name && g.items.length >= 2);
+  return { ok: true, groups };
 }
 
 // ---------- Supermercados (usuario y contraseña para el agente de compra) ----------
@@ -585,6 +659,7 @@ function runAction(action: string, db: SupabaseClient, family: Family, apiKey: s
     case "generate_week": return generateWeek(db, family, apiKey, body);
     case "ingredients": return fillIngredients(db, family, apiKey, body);
     case "regenerate": return regenerate(db, family, apiKey, body);
+    case "merge_list": return mergeList(family, apiKey, body);
     default: throw new UserError("Acción desconocida", 404);
   }
 }
