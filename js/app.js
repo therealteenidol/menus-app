@@ -599,7 +599,8 @@ function familyView() {
         canRemoveMember(m) ? `<button class="btn link small danger" data-act="remove-member" data-id="${m.id}">Quitar</button>` : "",
       ].join("");
       return `<li><span>${esc(m.name)} ${m.role === "admin" ? `<span class="badge">admin</span>` : ""}${managed ? `<span class="badge soft">sin cuenta</span>` : ""}</span>
-      ${acts ? `<span>${acts}</span>` : ""}</li>`;
+      ${acts ? `<span>${acts}</span>` : ""}
+      <label class="inline double"><input type="checkbox" data-act="double" data-id="${m.id}" ${m.double_portion ? "checked" : ""}> Come el doble (cuenta como 2 raciones)</label></li>`;
     }).join("")}</ul>
     <p class="muted small">¿Hijos u otras personas sin móvil? Añádelos sin cuenta: tendrán sus gustos y sus platos. Si un día se hacen una cuenta, toca «Darle su cuenta» y conservarán todo.</p>
     <div class="row"><button class="btn" data-act="member-new">Añadir miembro sin cuenta</button></div>
@@ -648,10 +649,15 @@ function familyView() {
   </article>`;
 }
 
-// Personas para las que se cocina: 0 = tantas como miembros (se adapta si entra o sale alguien)
+// Raciones de la familia: una por miembro, dos si «come el doble»
+function familyPortions() {
+  return S.members.reduce((n, m) => n + (m.double_portion ? 2 : 1), 0);
+}
+
+// Personas para las que se cocina: 0 = todos los miembros (se adapta si entra o sale alguien)
 function servingsOptions(current) {
-  const n = S.members.length;
-  const opts = [`<option value="0" ${!current ? "selected" : ""}>Todos los miembros (ahora ${n} ${n === 1 ? "persona" : "personas"})</option>`];
+  const n = familyPortions();
+  const opts = [`<option value="0" ${!current ? "selected" : ""}>Todos los miembros (ahora ${n} ${n === 1 ? "ración" : "raciones"})</option>`];
   for (let i = 1; i <= 20; i++) opts.push(`<option value="${i}" ${current === i ? "selected" : ""}>${i} ${i === 1 ? "persona" : "personas"}</option>`);
   return opts.join("");
 }
@@ -962,6 +968,21 @@ document.addEventListener("change", async (e) => {
     } else {
       el.form.elements.url.value = "";
       el.form.elements.url.focus();
+    }
+    return;
+  }
+  if (el.dataset.act === "double") {
+    const m = S.members.find((x) => x.id === el.dataset.id);
+    const prev = m?.double_portion;
+    if (m) m.double_portion = el.checked;
+    render();
+    try {
+      check(await sb.rpc("set_double_portion", { p_id: el.dataset.id, p_double: el.checked }));
+      toast(el.checked ? "Contará como 2 raciones" : "Contará como 1 ración");
+    } catch (err) {
+      if (m) m.double_portion = prev;
+      render();
+      fail(err);
     }
     return;
   }
