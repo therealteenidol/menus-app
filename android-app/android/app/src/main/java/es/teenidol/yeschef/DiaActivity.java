@@ -165,7 +165,7 @@ public class DiaActivity extends AppCompatActivity {
                 case "need_login":
                     running = false;
                     fill.setEnabled(true);
-                    status.setText("Inicia sesión en Dia y pulsa «Llenar carrito»");
+                    status.setText("Inicia sesión en " + title + " y pulsa «Llenar carrito»");
                     break;
                 case "error":
                     running = false;

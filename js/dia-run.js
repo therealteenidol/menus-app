@@ -85,16 +85,26 @@ async function shopRunner(LINES, lib, adapter, report) {
   }
 }
 
-async function source(path) {
-  const t = await (await fetch(new URL(path, import.meta.url), { cache: "no-cache" })).text();
-  // Los módulos se pegan tal cual en un solo script: fuera import/export
-  return t.replace(/^import .*$/gm, "").replace(/^export /gm, "");
+// Cada módulo va en su propio ámbito (dos ficheros pueden tener una constante con el mismo
+// nombre, como STOP) y solo comparte lo que exporta. Los import se cambian por lecturas de __m.
+export function moduleScope(name, code) {
+  const exported = [...code.matchAll(/^export (?:async )?(?:function\*?|const|let|var|class) ([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]);
+  const body = code
+    .replace(/^import \{([^}]*)\} from "\.\/([\w-]+)\.js";?$/gm, (_, names, mod) => `const {${names}} = __m[${JSON.stringify(mod)}];`)
+    .replace(/^import .*$/gm, "")
+    .replace(/^export /gm, "");
+  return `__m[${JSON.stringify(name)}] = (function () {\n${body}\nreturn { ${exported.join(", ")} };\n})();`;
+}
+
+async function source(name) {
+  const t = await (await fetch(new URL(`./${name}.js`, import.meta.url), { cache: "no-cache" })).text();
+  return moduleScope(name, t);
 }
 
 export async function buildDiaScript(lines, key = "dia") {
   if (!ADAPTERS[key]) throw new Error("Este supermercado aún no tiene asistente");
-  const libs = [await source("./shopping.js"), await source("./dia.js"), await source("./adapters.js")].join("\n");
-  return `(function(){\n${libs}\n;(${shopRunner.toString()})(${JSON.stringify(lines)}, { choose, alternatives, fallbackQueries, unitsNeeded }, ADAPTERS[${JSON.stringify(key)}](), null);\n})();`;
+  const libs = [await source("shopping"), await source("dia"), await source("adapters")].join("\n");
+  return `(function(){\nconst __m = {};\n${libs}\n;(${shopRunner.toString()})(${JSON.stringify(lines)}, __m.dia, __m.adapters.ADAPTERS[${JSON.stringify(key)}](), null);\n})();`;
 }
 
 // Para el botón del ordenador: se ejecuta directamente en la web del súper (según dónde estemos).
