@@ -231,7 +231,7 @@ function authView(mode) {
   const reg = mode === "register";
   const invite = localStorage.getItem("pendingInvite");
   return `<div class="center-card">
-    <h1 class="brand"><img class="brand-logo" src="icons/logo.png" width="640" height="511" alt="YES CHEF"></h1>
+    <h1 class="brand"><img class="brand-logo" src="icons/logo.png" width="640" height="519" alt="YES CHEF"></h1>
     <p class="tagline">Planifica la semana con IA y comparte la lista de la compra.</p>
     ${invite ? `<p class="notice">Te han invitado a una familia. ${reg ? "Crea tu cuenta" : "Entra o crea una cuenta"} para unirte.</p>` : ""}
     <form data-form="${reg ? "register" : "login"}" class="stack card">
@@ -247,7 +247,7 @@ function authView(mode) {
 function noFamilyView() {
   const invite = localStorage.getItem("pendingInvite") || "";
   return `<div class="center-card">
-    <h1 class="brand"><img class="brand-logo" src="icons/logo.png" width="640" height="511" alt="YES CHEF"></h1>
+    <h1 class="brand"><img class="brand-logo" src="icons/logo.png" width="640" height="519" alt="YES CHEF"></h1>
     <h2 class="hello">Hola, ${esc(S.profile.name)}</h2>
     <p class="tagline">Para empezar, crea tu familia o únete a la de alguien con su código de invitación. Si ya te habían añadido como miembro sin cuenta, usa tu código de miembro y recuperarás tus gustos.</p>
     <form data-form="join" class="stack card">
