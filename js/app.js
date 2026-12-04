@@ -709,13 +709,14 @@ function marketsCard() {
           <span class="market-name">${esc(m.name)} ${m.is_main ? `<span class="badge">principal</span>` : ""}</span>
           <a class="small" href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.url.replace(/^https?:\/\//i, "").replace(/\/$/, ""))}</a>
           <span class="muted small">${m.username ? `Usuario: ${esc(m.username)}` : "Sin usuario"} · ${m.has_password ? "contraseña guardada" : "sin contraseña"}</span>
+          ${marketFor(m.url) ? "" : `<span class="muted small">Este supermercado no funciona con el asistente. ${admin ? "Edítalo para elegir uno que sí funcione, o bórralo." : ""}</span>`}
         </div>
         ${admin ? `<button class="btn link small" data-act="market-edit" data-id="${m.id}">Editar</button>` : ""}
       </li>`).join("")}</ul>`
     : `<p class="muted">Todavía no hay supermercados.</p>`;
   return `<article class="card">
     <h2>Supermercados</h2>
-    <p class="muted small">Dónde hacéis la compra online. El <strong>principal</strong> es donde el asistente llena el carrito (y se para antes de pagar). Elige uno de la lista o escribe otra web.
+    <p class="muted small">Dónde hacéis la compra online. El <strong>principal</strong> es donde el asistente llena el carrito (y se para antes de pagar). Solo aparecen los que funcionan con el asistente: ${MARKETS.map((x) => x.name).join(", ")}.
     ${admin ? "Las contraseñas se guardan cifradas y nunca se vuelven a mostrar, ni siquiera a ti." : "Solo el administrador puede añadirlos o cambiarlos."}</p>
     ${list}
     ${admin ? `<div class="row"><button class="btn primary" data-act="market-new">Añadir supermercado</button></div>` : ""}
@@ -727,14 +728,17 @@ function marketModal(id) {
   if (id && !m) return;
   const first = !S.markets.length;
   const val = (k, d = "") => esc(m ? m[k] : d);
+  // Solo se pueden elegir los súper que funcionan con el asistente (js/markets.js)
+  const preset = m ? marketFor(m.url) : null;
+  const chosen = preset || MARKETS[0];
   openModal(`<form data-form="market" class="stack" ${m ? `data-id="${m.id}"` : ""}>
     <h2>${m ? "Editar supermercado" : "Nuevo supermercado"}</h2>
-    <label>Elige uno<select name="preset">
-      ${MARKETS.map((x) => `<option value="${x.key}" ${(m ? marketFor(m.url)?.key === x.key : first && x.key === "dia") ? "selected" : ""}>${esc(x.name)}${x.assistant ? " · llena el carrito solo" : ""}</option>`).join("")}
-      <option value="" ${m && !marketFor(m.url) ? "selected" : ""} ${!m && !first ? "selected" : ""}>Otro (escribe la web)</option>
+    ${m && !preset ? `<p class="muted small">«${esc(m.name)}» no funciona con el asistente. Elige uno de los que sí funcionan.</p>` : ""}
+    <label>Supermercado<select name="preset" required>
+      ${MARKETS.map((x) => `<option value="${x.key}" ${x === chosen ? "selected" : ""}>${esc(x.name)}</option>`).join("")}
     </select></label>
-    <label>Nombre<input name="name" value="${val("name", first ? "Dia" : "")}" required maxlength="80" placeholder="Dia"></label>
-    <label>Web<input name="url" type="url" inputmode="url" value="${val("url", first ? "https://www.dia.es" : "")}" required maxlength="300" placeholder="https://www.dia.es"></label>
+    <label>Nombre<input name="name" value="${esc(preset ? m.name : chosen.name)}" required maxlength="80" placeholder="${esc(chosen.name)}"></label>
+    <input type="hidden" name="url" value="${esc(preset ? m.url : chosen.url)}">
     <label>Usuario o email <span class="muted small">(opcional)</span><input name="username" value="${val("username")}" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label>Contraseña ${m?.has_password ? `<span class="muted small">(guardada; déjala vacía para no cambiarla)</span>` : `<span class="muted small">(opcional)</span>`}
       <input name="password" type="password" maxlength="200" autocomplete="new-password" placeholder="${m?.has_password ? "••••••••" : ""}"></label>
@@ -974,9 +978,6 @@ document.addEventListener("change", async (e) => {
     if (p) {
       el.form.elements.name.value = p.name;
       el.form.elements.url.value = p.url;
-    } else {
-      el.form.elements.url.value = "";
-      el.form.elements.url.focus();
     }
     return;
   }
