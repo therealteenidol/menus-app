@@ -120,6 +120,12 @@ code { background: var(--secondary-container); color: var(--on-secondary-contain
   letter-spacing: .02em;
   text-shadow: 0 3px 0 rgba(0, 0, 0, .18);
 }
+.brand-logo {
+  display: block;
+  width: min(300px, 78vw);
+  height: auto;
+  margin: 0 auto;
+}
 .tagline { color: var(--on-bg-muted); font-size: 1rem; margin: 0 auto 24px; max-width: 32ch; }
 .hello { color: var(--on-bg); margin-top: 8px; }
 .hello::after { margin: 10px auto 0; background: linear-gradient(90deg, var(--on-bg) 0 60%, var(--primary-container) 60%); }
